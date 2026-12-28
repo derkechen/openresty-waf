@@ -11,6 +11,7 @@
             <th style="width: 52px">#</th>
             <th style="width: 160px">名称</th>
             <th>域名</th>
+            <th style="width: 130px">类型</th>
             <th style="width: 150px">监听</th>
             <th style="width: 120px">证书</th>
             <th style="width: 210px">开关</th>
@@ -22,6 +23,15 @@
             <td class="muted">{{ r.id }}</td>
             <td><b>{{ r.name }}</b></td>
             <td class="muted">{{ shortList(parseArr(r.domains)) }}</td>
+            <td>
+              <span
+                v-for="t in siteTypes(r)"
+                :key="t"
+                class="tag"
+                :class="t === 'static' ? 'info' : 'off'"
+                :title="typeHint(r, t)"
+              >{{ t === 'static' ? '静态' : '反代' }}</span>
+            </td>
             <td class="muted">{{ listenersSummary(r.listeners) }}</td>
             <td class="muted">{{ certName(r.cert_id) }}</td>
             <td>
@@ -254,6 +264,27 @@ export default {
     certName(id) {
       const o = this.certOptions.find((x) => x.value === id)
       return o ? o.label : id ? '#' + id : '-'
+    },
+    // 站点类型由转发规则聚合而来:同一站点可以静态与反代混用。
+    siteTypes(r) {
+      const types = []
+      for (const l of this.parseArr(r.locations)) {
+        const t = l.type === 'static' ? 'static' : 'proxy'
+        if (!types.includes(t)) types.push(t)
+      }
+      return types.length ? types : ['proxy']
+    },
+    typeHint(r, t) {
+      const locs = this.parseArr(r.locations).filter((l) => (l.type === 'static' ? 'static' : 'proxy') === t)
+      if (t === 'proxy') {
+        const ups = locs.map((l) => this.upstreamName(l.upstream_id)).filter(Boolean)
+        return '转发到上游:' + (ups.join(', ') || '未选择')
+      }
+      return '站点目录:./om_sites/' + locs.map((l) => (l.root || '').trim() || '(留空按域名)').join(', ')
+    },
+    upstreamName(id) {
+      const o = this.upstreamOptions.find((x) => x.value === Number(id))
+      return o ? o.label : id ? '#' + id : ''
     },
     flashErr(text) {
       this.$emit('flash', { text, type: 'err' })

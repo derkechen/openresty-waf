@@ -1,4 +1,4 @@
-import{C as s}from"./Crud-CmXmS6bB.js";import{_ as c,q as d,s as u,h as f,p,o as m,a as h}from"./index-tVDDMg87.js";const b=[{label:"拦截 /admin 路径",replace:!1,content:`-- 拦截所有访问 /admin 前缀的请求(演示 waf.startWith + RULE_BLOCK)
+import{C as s}from"./Crud-BguwvTXJ.js";import{_ as c,q as d,s as u,h as f,p,o as m,a as h}from"./index-Bb4RnBzy.js";const b=[{label:"拦截 /admin 路径",replace:!1,content:`-- 拦截所有访问 /admin 前缀的请求(演示 waf.startWith + RULE_BLOCK)
 if waf.startWith(waf.uri, "/admin/") then
     return waf.RULE_BLOCK, "禁止访问后台"
 end
