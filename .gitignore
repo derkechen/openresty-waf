@@ -79,7 +79,8 @@ deploy/om_data/
 /data/config.json
 
 # ACME / SSL 证书与私钥派生文件
-acme/
+# 注意:必须根锚定,否则无前缀的 acme/ 会连带忽略源码包 pkg/acme/!
+/acme/
 *.key
 *.pem
 *.crt
