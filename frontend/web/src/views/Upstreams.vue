@@ -1,7 +1,12 @@
 <template>
   <div class="ups-page">
     <div class="toolbar">
-      <div class="muted">upstream 定义(后端服务器 / 负载均衡 / 长连接),供站点转发规则引用。保存即写入 OpenResty 并热加载。</div>
+      <div class="toolbar-hint">
+        <InfoTip
+          html="upstream 定义(后端服务器 / 负载均衡 / 长连接),供站点转发规则引用。保存即写入 OpenResty 并热加载。"
+          label="页面说明"
+        />
+      </div>
       <button class="btn" @click="openAdd">新增上游</button>
     </div>
 
@@ -56,7 +61,7 @@
 
         <!-- 后端服务器 -->
         <section class="sec">
-          <div class="sec-t">后端服务器<span class="sec-h">地址格式 host:port,可填权重与状态</span></div>
+          <div class="sec-t">后端服务器<InfoTip html="地址格式 host:port。权重(weight)仅在轮询 / least_conn 下生效,选 ip_hash 时会被忽略;状态可选正常 / 下线(down) / 备份(backup)。" /></div>
           <div class="list-head server-head"><span>地址 host:port</span><span>权重</span><span>状态</span><span></span></div>
           <div v-for="(s, i) in form.servers" :key="'s' + i" class="dyn-row server-row">
             <input v-model="form.servers[i].address" placeholder="127.0.0.1:8080" />
@@ -73,7 +78,7 @@
 
         <!-- 长连接 -->
         <section class="sec">
-          <div class="sec-t">长连接 / 健康<span class="sec-h">留空表示不启用</span></div>
+          <div class="sec-t">长连接 / 健康<InfoTip html="留空表示不启用。keepalive=每个 worker 进程保持的空闲长连接数;keepalive_requests=单条长连接最多复用的请求数。高并发内网回源建议 keepalive 设为后端实例数×若干。" /></div>
           <div class="grid-2">
             <div class="field" style="margin-bottom: 0">
               <label>keepalive(每进程空闲长连接数)</label>
@@ -101,8 +106,9 @@
 
         <!-- 预览 -->
         <section class="sec">
-          <div class="sec-t">配置预览</div>
-          <pre class="preview">upstream {{ editing ? form.id : '&lt;id&gt;' }} {
+          <div class="sec-t">配置预览<InfoTip html="这是保存后引擎实际生成的 upstream 块(与写盘内容一致)。nginx 按上游 <b>ID</b> 归键,站点转发时以该 ID 引用,所以块名是数字而非名称,属正常现象。" /></div>
+          <pre class="preview"># 名称: {{ form.name || '未命名' }}
+upstream {{ editing ? form.id : '&lt;id&gt;' }} {
 {{ previewText }}
 }</pre>
         </section>
@@ -119,12 +125,13 @@
 
 <script>
 import { api } from '../api'
+import InfoTip from '../components/InfoTip.vue'
 
 function blankForm() {
   return {
     id: 0,
     name: '',
-    method: 'ip_hash',
+    method: '',
     servers: [{ address: '', weight: 1, mode: 'normal' }],
     keepalive: null,
     keepaliveRequests: null,
@@ -202,6 +209,7 @@ function parseConfig(config) {
 }
 
 export default {
+  components: { InfoTip },
   emits: ['flash'],
   data() {
     return {

@@ -122,6 +122,25 @@ textarea { min-height: 140px; font-family: ui-monospace, Menlo, Consolas, monosp
 .cred-help code { background: #eef2ff; padding: 1px 4px; border-radius: 4px; font-family: ui-monospace, Menlo, Consolas, monospace; }
 .cred-help a { cursor: pointer; color: var(--primary); }
 
+/* ===== 通用「?」说明徽标(InfoTip) ===== */
+.itip { display: inline-flex; align-items: center; vertical-align: middle; margin-left: 6px; }
+.itip-badge {
+  width: 16px; height: 16px; padding: 0; border-radius: 50%;
+  border: 1px solid var(--line); background: #f1f5f9; color: var(--muted);
+  font-size: 11px; font-weight: 700; line-height: 1; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; transition: all .15s;
+}
+.itip-badge:hover, .itip-badge.is-open { background: var(--primary); border-color: var(--primary); color: #fff; }
+.itip-pop {
+  position: fixed; z-index: 100; max-width: 340px; max-height: 62vh; overflow: auto;
+  background: #0f172a; color: #e2e8f0; border-radius: 10px; padding: 10px 12px;
+  font-size: 12.5px; line-height: 1.65; font-weight: 400;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, .28); pointer-events: auto;
+}
+.itip-pop b { color: #fff; }
+.itip-pop code { background: rgba(148, 163, 184, .22); padding: 1px 5px; border-radius: 4px; font-family: ui-monospace, Menlo, Consolas, monospace; }
+.itip-pop a { color: #93c5fd; }
+
 .preview { background: #0f172a; color: #e2e8f0; border-radius: 8px; padding: 12px 14px; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12.5px; line-height: 1.6; white-space: pre-wrap; word-break: break-all; margin: 0; }
 
 @media (max-width: 640px) {

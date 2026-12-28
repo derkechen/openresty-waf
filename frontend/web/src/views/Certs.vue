@@ -1,7 +1,12 @@
 <template>
   <div class="certs-page">
     <div class="toolbar">
-      <div class="muted">证书的唯一来源。ACME 申请支持 HTTP-01 / DNS-01 校验;签发后 OM 直接用于本地引擎站点,纳管独立引擎时才会把 PEM 同步到其证书目录。</div>
+      <div class="toolbar-hint">
+        <InfoTip
+          html="证书的唯一来源。ACME 申请支持 HTTP-01 / DNS-01 校验;签发后 OM 直接用于本地引擎站点,纳管独立引擎时才会把 PEM 同步到其证书目录。"
+          label="页面说明"
+        />
+      </div>
       <button class="btn" @click="openAdd">申请 / 上传证书</button>
     </div>
 
@@ -60,7 +65,7 @@
         <!-- ACME -->
         <template v-if="form.type === 0">
           <section class="sec">
-            <div class="sec-t">域名<span class="sec-h">一行一个,支持通配符 *.example.com(通配符必须用 DNS-01)</span></div>
+            <div class="sec-t">域名<InfoTip html="一行一个,支持通配符 *.example.com(通配符必须用 DNS-01 校验)。" /></div>
             <div class="dyn-row domain-row" v-for="(d, i) in form.domains" :key="'d' + i">
               <input v-model="form.domains[i]" placeholder="example.com" />
               <button class="icon-btn" :disabled="form.domains.length <= 1" title="删除该域名" @click="form.domains.splice(i, 1)">✕</button>
@@ -99,7 +104,7 @@
                 </select>
               </div>
               <div class="field" style="margin-bottom: 0">
-                <label>DNS 凭据(环境变量)<span v-if="form.dns_provider" class="sec-h"><a class="link-btn" style="padding:0" @click="fillTemplate">↻ 重新填入模板</a></span></label>
+                <label>DNS 凭据(环境变量)<InfoTip html="这是申请方(如 lego)调用你 DNS 服务商 API 时读取的<b>环境变量</b>,格式为<b>每行一个</b> <code>KEY=VALUE</code>,而不是 JSON。OM 会把它注入证书签发进程,由服务商 API 自动写入 <code>_acme-challenge</code> TXT 记录完成 DNS-01 校验。请只替换等号右侧为你的真实密钥,左侧变量名<b>不要改</b>。" /><span v-if="form.dns_provider" class="sec-h"><a class="link-btn" style="padding:0" @click="fillTemplate">↻ 重新填入模板</a></span></label>
                 <textarea
                   v-model="form.dns_credential"
                   rows="5"
@@ -107,9 +112,6 @@
                   placeholder="选择服务商后自动填入,按需替换等号右侧的值"
                 ></textarea>
               </div>
-            </div>
-            <div class="cred-help">
-              <b>DNS 凭据是什么?</b> 这是申请方(如 lego)调用你 DNS 服务商 API 时读取的<b>环境变量</b>,格式为<b>每行一个</b> <code>KEY=VALUE</code>,而不是 JSON。OM 会把它注入证书签发进程,由服务商 API 自动写入 <code>_acme-challenge</code> TXT 记录完成 DNS-01 校验。请只替换等号右侧为你的真实密钥,左侧变量名<b>不要改</b>。
             </div>
           </section>
         </template>
@@ -140,6 +142,7 @@
 
 <script>
 import { api } from '../api'
+import InfoTip from '../components/InfoTip.vue'
 
 const DNS_PROVIDERS = [
   // 国内
@@ -269,6 +272,7 @@ function blankForm() {
 }
 
 export default {
+  components: { InfoTip },
   emits: ['flash'],
   data() {
     return {

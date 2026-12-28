@@ -1,7 +1,12 @@
 <template>
   <div class="sites-page">
     <div class="toolbar">
-      <div class="muted">站点是域名 / 监听 / 反代规则的唯一来源;新增或修改会自动把防护规则重新下发到已绑定的引擎。</div>
+      <div class="toolbar-hint">
+        <InfoTip
+          html="站点是域名 / 监听 / 反代规则的唯一来源;新增或修改会自动把防护规则重新下发到已绑定的引擎。"
+          label="页面说明"
+        />
+      </div>
       <button class="btn" @click="openAdd">新增站点</button>
     </div>
 
@@ -57,7 +62,7 @@
 
         <!-- 域名 -->
         <section class="sec">
-          <div class="sec-t">域名<span class="sec-h">一行一个,可添加多行</span></div>
+          <div class="sec-t">域名<InfoTip html="一行一个,可添加多行。支持通配符 *.example.com(需配合 DNS-01 申请的通配符证书)。" /></div>
           <div class="dyn-row domain-row" v-for="(d, i) in form.domains" :key="'d' + i">
             <input v-model="form.domains[i]" placeholder="example.com" />
             <button class="icon-btn" :disabled="form.domains.length <= 1" title="删除该域名" @click="form.domains.splice(i, 1)">✕</button>
@@ -67,7 +72,7 @@
 
         <!-- 监听端口 -->
         <section class="sec">
-          <div class="sec-t">监听端口<span class="sec-h">勾选 HTTPS 的端口需在下方选择证书;通配符/HTTPS 建议同时监听 80 用于跳转</span></div>
+          <div class="sec-t">监听端口<InfoTip html="勾选 HTTPS 的端口需在下方选择证书;通配符 / HTTPS 建议同时监听 80 用于自动跳转。可用上方快捷按钮一键添加常用端口。" /></div>
           <div class="quick-add">
             <button class="chip" @click="addPreset(80, false)">+ 80 (HTTP)</button>
             <button class="chip" @click="addPreset(443, true)">+ 443 (HTTPS)</button>
@@ -108,7 +113,7 @@
 
         <!-- 转发规则 -->
         <section class="sec">
-          <div class="sec-t">转发规则<span class="sec-h">把路径反代到某个上游(后端服务器组)</span></div>
+          <div class="sec-t">转发规则<InfoTip html="把站点路径反代到某个上游(后端服务器组)。路径以 / 开头;上游路径为转发到后端时重写的路径,默认 /。" /></div>
           <div v-if="!upstreamOptions.length" class="hint-warn" style="margin-top: 0; margin-bottom: 10px">
             还没有上游,请先到
             <a @click="go('upstreams')">上游</a>
@@ -156,6 +161,7 @@
 
 <script>
 import { api } from '../api'
+import InfoTip from '../components/InfoTip.vue'
 
 function blankForm() {
   return {
@@ -178,6 +184,7 @@ function blankForm() {
 }
 
 export default {
+  components: { InfoTip },
   emits: ['flash'],
   data() {
     return {

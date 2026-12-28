@@ -20,24 +20,20 @@
 
     <div class="kpis">
       <div class="kpi">
-        <div class="lbl">访问总数</div>
+        <div class="lbl">访问总数<InfoTip html="服务启动以来累计处理的请求总数,含放行与拦截。" /></div>
         <div class="val">{{ fmt(summary.access_total) }}</div>
-        <div class="sub">自启动累计(含放行)</div>
       </div>
       <div class="kpi warn">
-        <div class="lbl">拦截总数</div>
+        <div class="lbl">拦截总数<InfoTip :html="'当前所选区间(' + rangeLabel + ')内被防护规则命中的请求数。'" /></div>
         <div class="val">{{ fmt(summary.block_total) }}</div>
-        <div class="sub">当前区间 {{ rangeLabel }}</div>
       </div>
       <div class="kpi">
-        <div class="lbl">独立访客</div>
+        <div class="lbl">独立访客<InfoTip html="今日(按 UTC 日切)去重后的访问 IP 数量。" /></div>
         <div class="val">{{ fmt(summary.unique_visitors) }}</div>
-        <div class="sub">今日 UTC 去重 IP</div>
       </div>
       <div class="kpi danger">
-        <div class="lbl">攻击者数</div>
+        <div class="lbl">攻击者数<InfoTip html="当前区间内至少触发过一次拦截的去重 IP 数。" /></div>
         <div class="val">{{ fmt(summary.attacker_count) }}</div>
-        <div class="sub">区间内触发拦截的 IP</div>
       </div>
     </div>
 
@@ -130,6 +126,7 @@
 
 <script>
 import { api } from '../api'
+import InfoTip from '../components/InfoTip.vue'
 
 // 图表库只在真正进入本页时才拉,避免拖慢首屏。
 let echartsPromise = null
@@ -153,6 +150,7 @@ const CHART_DEFAULTS = {
 
 export default {
   name: 'SecurityPosture',
+  components: { InfoTip },
   data() {
     return {
       ranges: RANGES,

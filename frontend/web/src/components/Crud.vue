@@ -1,7 +1,9 @@
 <template>
   <div>
     <div class="toolbar">
-      <div class="muted">{{ hint }}</div>
+      <div class="toolbar-hint">
+        <InfoTip v-if="hint" :html="hint" label="页面说明" />
+      </div>
       <slot name="toolbar" :rows="rows" :refresh="load" />
       <button class="btn" @click="openAdd">{{ addLabel }}</button>
     </div>
@@ -48,6 +50,7 @@
               <label>
                 {{ f.label }}
                 <span v-if="f.required" style="color: var(--danger)">*</span>
+                <InfoTip v-if="f.help" :html="f.help" />
               </label>
 
               <select v-if="f.type === 'select'" v-model="form[f.key]">
@@ -76,8 +79,6 @@
               <input v-else-if="f.type === 'number'" type="number" v-model.number="form[f.key]" :placeholder="f.placeholder || ''" />
 
               <input v-else :type="f.type === 'password' ? 'password' : 'text'" v-model="form[f.key]" :placeholder="f.placeholder || ''" />
-
-              <div v-if="f.help" class="cred-help" v-html="f.help"></div>
             </div>
           </div>
         </section>
@@ -93,7 +94,10 @@
 </template>
 
 <script>
+import InfoTip from './InfoTip.vue'
+
 export default {
+  components: { InfoTip },
   props: {
     title: { type: String, required: true },
     addLabel: { type: String, default: '新增' },

@@ -1,7 +1,12 @@
 <template>
   <div class="settings-page">
     <div class="toolbar">
-      <div class="muted">OM 全局 OpenResty 配置片段(ssl / gzip / proxy / log 等),保存后自动 reload 生效。</div>
+      <div class="toolbar-hint">
+        <InfoTip
+          html="OM 全局 OpenResty 配置片段(ssl / gzip / proxy / log 等),保存后自动 reload 生效。"
+          label="页面说明"
+        />
+      </div>
       <button class="btn" :disabled="saving" @click="save">{{ saving ? '保存中…' : '保存全部' }}</button>
     </div>
 
@@ -26,8 +31,10 @@
 
 <script>
 import { api } from '../api'
+import InfoTip from '../components/InfoTip.vue'
 
 export default {
+  components: { InfoTip },
   data() {
     return {
       saving: false,

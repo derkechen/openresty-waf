@@ -33,7 +33,7 @@ export default {
         { key: 'enabled', label: '启用', type: 'bool' },
       ],
       fields: [
-        { key: 'site_id', label: '站点 (来自 OM)', type: 'select', options: [], section: '绑定关系' },
+        { key: 'site_id', label: '站点', type: 'select', options: [], section: '绑定关系', help: '站点来自 OM 站点管理(域名唯一来源),此处不重复录入域名,直接从下拉选择即可。' },
         { key: 'node_id', label: '防护节点', type: 'select', options: [], section: '绑定关系' },
         { key: 'policy_id', label: '防护策略', type: 'select', options: [], section: '绑定关系' },
         { key: 'enabled', label: '启用', type: 'bool', section: '绑定关系' },
