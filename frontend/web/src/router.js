@@ -1,0 +1,35 @@
+import { createRouter, createWebHashHistory } from 'vue-router'
+import { auth } from './api'
+import Layout from './views/Layout.vue'
+
+const routes = [
+  { path: '/login', name: 'login', component: () => import('./views/Login.vue') },
+  {
+    path: '/',
+    component: Layout,
+    meta: { auth: true },
+    children: [
+      { path: '', name: 'dashboard', component: () => import('./views/Dashboard.vue') },
+      { path: 'sites', name: 'sites', component: () => import('./views/Sites.vue') },
+      { path: 'upstreams', name: 'upstreams', component: () => import('./views/Upstreams.vue') },
+      { path: 'certs', name: 'certs', component: () => import('./views/Certs.vue') },
+      { path: 'users', name: 'users', component: () => import('./views/Users.vue') },
+      { path: 'settings', name: 'settings', component: () => import('./views/Settings.vue') },
+      { path: 'waf/nodes', name: 'waf-nodes', component: () => import('./views/waf/Nodes.vue') },
+      { path: 'waf/policies', name: 'waf-policies', component: () => import('./views/waf/Policies.vue') },
+      { path: 'waf/rules', name: 'waf-rules', component: () => import('./views/waf/Rules.vue') },
+      { path: 'waf/bindings', name: 'waf-bindings', component: () => import('./views/waf/Bindings.vue') },
+    ],
+  },
+  { path: '/:pathMatch(.*)*', redirect: '/' },
+]
+
+const router = createRouter({ history: createWebHashHistory(), routes })
+
+router.beforeEach((to) => {
+  if (to.matched.some((r) => r.meta.auth) && !auth.token) return { name: 'login' }
+  if (to.name === 'login' && auth.token) return { name: 'dashboard' }
+  return true
+})
+
+export default router

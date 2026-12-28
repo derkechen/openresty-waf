@@ -1,0 +1,227 @@
+package db
+
+import (
+	"time"
+)
+
+// WafNode 表示一台被纳管的防护引擎(默认即 OM 自身 OpenResty 的本地引擎)。
+// 融合方案采用"文件式下发 + 热加载":OM 作为唯一数据源(SQLite),同步器把
+// 派生出的规则渲染到引擎可读的目录,并在 reload 时热生效;无需 MySQL。
+type WafNode struct {
+	Model
+	Name    string `gorm:"type:varchar(64)" json:"name"`
+	Enabled bool   `json:"enabled"`
+	// ConfigDir 为规则下发根目录;本地引擎默认 /opt/om/nginx/lua(规则落在其下 om_waf/)。
+	ConfigDir string `gorm:"type:varchar(256)" json:"config_dir"`
+	// AcmeDir 为证书目录;留空表示使用 OM 自身已落盘的证书(本地引擎通常留空)。
+	AcmeDir string `gorm:"type:varchar(256)" json:"acme_dir"`
+	// ReloadCmd 为热加载命令;留空表示调用 OM 内置的 openresty reload(本地引擎推荐留空)。
+	ReloadCmd string    `gorm:"type:varchar(256)" json:"reload_cmd"`
+	Remark    string    `gorm:"type:varchar(256)" json:"remark"`
+	SyncedAt  time.Time `json:"synced_at"`
+}
+
+func (t *WafNode) Count() (int64, error) {
+	var count int64
+	err := Db.Model(t).Count(&count).Error
+	return count, err
+}
+
+func (t *WafNode) Get(id uint) error {
+	return Db.First(t, "id = ?", id).Error
+}
+
+func (t *WafNode) GetAll() ([]WafNode, error) {
+	var nodes []WafNode
+	err := Db.Order("id desc").Find(&nodes).Error
+	if err != nil {
+		return nil, err
+	}
+	return nodes, nil
+}
+
+func (t *WafNode) Insert() error {
+	return Db.Create(t).Error
+}
+
+func (t *WafNode) Update() error {
+	return Db.Save(t).Error
+}
+
+func (t *WafNode) DeleteAll(ids []uint) error {
+	return Db.Delete(t, "id IN ?", ids).Error
+}
+
+// WafPolicy 是防护策略模板,作用对象是 OM 的站点(通过 WafSiteBinding 关联),
+// 域名本身仍以 OM 的 Site 为唯一来源,策略不再重复维护域名。
+type WafPolicy struct {
+	Model
+	Name    string `gorm:"type:varchar(64)" json:"name"`
+	Enabled bool   `json:"enabled"`
+	// 抗 CC:窗口内超过阈值即拦截。对应渲染进 uuWAF 的 anti-cc 规则。
+	CCWindow    int `json:"cc_window"`
+	CCThreshold int `json:"cc_threshold"`
+	CCBlockTime int `json:"cc_block_time"`
+	// 语义引擎等级:0 关闭,1 宽松,2 标准,3 严格。
+	SemanticLevel int    `json:"semantic_level"`
+	GeoIPAllow    string `json:"geoip_allow"`
+	GeoIPBlock    string `json:"geoip_block"`
+	Remark        string `gorm:"type:varchar(256)" json:"remark"`
+}
+
+func (t *WafPolicy) Count() (int64, error) {
+	var count int64
+	err := Db.Model(t).Count(&count).Error
+	return count, err
+}
+
+func (t *WafPolicy) Get(id uint) error {
+	return Db.First(t, "id = ?", id).Error
+}
+
+func (t *WafPolicy) GetAll() ([]WafPolicy, error) {
+	var list []WafPolicy
+	err := Db.Order("id desc").Find(&list).Error
+	if err != nil {
+		return nil, err
+	}
+	return list, nil
+}
+
+func (t *WafPolicy) Insert() error {
+	return Db.Create(t).Error
+}
+
+func (t *WafPolicy) Update() error {
+	return Db.Save(t).Error
+}
+
+func (t *WafPolicy) DeleteAll(ids []uint) error {
+	return Db.Delete(t, "id IN ?", ids).Error
+}
+
+// WafSiteBinding 把 OM 站点绑定到某台 uuWAF 节点上启用的策略。
+// 这是"零双写"的体现:SiteId 引用 OM 站点,而非在 uuWAF 侧重新定义域名。
+type WafSiteBinding struct {
+	Model
+	SiteId   uint `json:"site_id"`
+	NodeId   uint `json:"node_id"`
+	PolicyId uint `json:"policy_id"`
+	Enabled  bool `json:"enabled"`
+}
+
+func (t *WafSiteBinding) Count() (int64, error) {
+	var count int64
+	err := Db.Model(t).Count(&count).Error
+	return count, err
+}
+
+func (t *WafSiteBinding) Get(id uint) error {
+	return Db.First(t, "id = ?", id).Error
+}
+
+func (t *WafSiteBinding) GetAll() ([]WafSiteBinding, error) {
+	var list []WafSiteBinding
+	err := Db.Order("id desc").Find(&list).Error
+	if err != nil {
+		return nil, err
+	}
+	return list, nil
+}
+
+func (t *WafSiteBinding) Insert() error {
+	return Db.Create(t).Error
+}
+
+func (t *WafSiteBinding) Update() error {
+	return Db.Save(t).Error
+}
+
+func (t *WafSiteBinding) DeleteAll(ids []uint) error {
+	return Db.Delete(t, "id IN ?", ids).Error
+}
+
+// WafRule 是用户自定义 Lua 规则(受控 DSL),渲染进 uuWAF 可读的规则文件。
+type WafRule struct {
+	Model
+	PolicyId    uint   `json:"policy_id"`
+	Name        string `gorm:"type:varchar(64)" json:"name"`
+	Stage       string `gorm:"type:varchar(32)" json:"stage"`
+	ThreatLevel string `gorm:"type:varchar(16)" json:"threat_level"`
+	Content     string `json:"content"`
+	Enabled     bool   `json:"enabled"`
+}
+
+func (t *WafRule) Count() (int64, error) {
+	var count int64
+	err := Db.Model(t).Count(&count).Error
+	return count, err
+}
+
+func (t *WafRule) Get(id uint) error {
+	return Db.First(t, "id = ?", id).Error
+}
+
+func (t *WafRule) GetAll() ([]WafRule, error) {
+	var list []WafRule
+	err := Db.Order("id desc").Find(&list).Error
+	if err != nil {
+		return nil, err
+	}
+	return list, nil
+}
+
+func (t *WafRule) GetByPolicy(policyId uint) ([]WafRule, error) {
+	var list []WafRule
+	err := Db.Where("policy_id = ?", policyId).Order("id asc").Find(&list).Error
+	if err != nil {
+		return nil, err
+	}
+	return list, nil
+}
+
+func (t *WafRule) Insert() error {
+	return Db.Create(t).Error
+}
+
+func (t *WafRule) Update() error {
+	return Db.Save(t).Error
+}
+
+func (t *WafRule) DeleteAll(ids []uint) error {
+	return Db.Delete(t, "id IN ?", ids).Error
+}
+
+// WafSyncState 记录每个节点最近一次下发的指纹与结果,支撑幂等与漂移检测。
+type WafSyncState struct {
+	Model
+	NodeId      uint      `json:"node_id"`
+	Fingerprint string    `gorm:"type:varchar(64)" json:"fingerprint"`
+	Result      string    `gorm:"type:varchar(16)" json:"result"`
+	Error       string    `json:"error"`
+	SyncedAt    time.Time `json:"synced_at"`
+}
+
+func (t *WafSyncState) GetByNode(nodeId uint) error {
+	return Db.First(t, "node_id = ?", nodeId).Error
+}
+
+func (t *WafSyncState) GetAll() ([]WafSyncState, error) {
+	var list []WafSyncState
+	err := Db.Order("node_id asc").Find(&list).Error
+	if err != nil {
+		return nil, err
+	}
+	return list, nil
+}
+
+// Upsert 以 node_id 为唯一维度覆盖写入同步状态。
+func (t *WafSyncState) Upsert() error {
+	var old WafSyncState
+	err := Db.First(&old, "node_id = ?", t.NodeId).Error
+	if err == nil {
+		t.ID = old.ID
+		return Db.Save(t).Error
+	}
+	return Db.Create(t).Error
+}

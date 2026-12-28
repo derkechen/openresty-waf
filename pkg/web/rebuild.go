@@ -1,0 +1,85 @@
+package web
+
+import (
+	"om/pkg/db"
+	"om/pkg/ngx"
+	"om/pkg/waf"
+
+	log "github.com/sirupsen/logrus"
+)
+
+// RebuildAll 在进程启动后,以 SQLite 为唯一数据源重建全部派生态:
+// 证书文件 → upstream conf → site conf → reload,最后同步 WAF 规则。
+//
+// 背景:OM 原本只在增删改时增量写 conf,不做开机重建。融合为单镜像部署后,
+// 容器升级(重建)会让可写层里的生成文件丢失,而数据仍留在挂载的 om_data。
+// 因此启动时统一从 DB 重建,保证站点与 WAF 规则不因重建镜像而失效。
+func RebuildAll() error {
+	// 首次启动自动播种一个"本地引擎"节点(OM 自身 OpenResty),让融合开箱即用。
+	seedLocalEngineNode()
+
+	certs, err := (&db.Cert{}).GetAll()
+	if err != nil {
+		return err
+	}
+	for _, ct := range certs {
+		if ct.Crt == "" {
+			continue // 尚未签发的 ACME 证书跳过,避免写入空文件导致 nginx -t 失败。
+		}
+		c := ct
+		if err := saveCert(&c); err != nil {
+			log.Warnf("rebuild cert %d: %v", c.ID, err)
+		}
+	}
+
+	ups, err := (&db.Upstream{}).GetAll()
+	if err != nil {
+		return err
+	}
+	for _, u := range ups {
+		uu := u
+		if err := ngx.SaveUpstream(&uu); err != nil {
+			log.Warnf("rebuild upstream %d: %v", uu.ID, err)
+		}
+	}
+
+	sites, err := (&db.Site{}).GetAll()
+	if err != nil {
+		return err
+	}
+	for _, s := range sites {
+		ss := s
+		if err := ngx.SaveSite(&ss); err != nil {
+			log.Warnf("rebuild site %d: %v", ss.ID, err)
+		}
+	}
+
+	if err := ngx.ReloadOpenresty(); err != nil {
+		log.Warnf("rebuild reload: %v", err)
+	}
+
+	// 同步 WAF 规则到本地引擎(幂等,无变化则跳过)。
+	if _, err := waf.SyncAll(); err != nil {
+		log.Warnf("rebuild waf sync: %v", err)
+	}
+	return nil
+}
+
+// seedLocalEngineNode 在系统中尚无任何防护引擎时,创建默认的本地引擎节点。
+// config_dir 指向 OM 烘焙进镜像/挂载的 lua 目录,规则落在其下 om_waf/;
+// acme_dir / reload_cmd 留空即使用 OM 自身证书与内置 openresty reload。
+func seedLocalEngineNode() {
+	count, err := (&db.WafNode{}).Count()
+	if err != nil || count > 0 {
+		return
+	}
+	node := db.WafNode{
+		Name:      "本地引擎",
+		Enabled:   true,
+		ConfigDir: "/opt/om/nginx/lua",
+		Remark:    "OM 自身 OpenResty(SQLite 单镜像,无 MySQL)",
+	}
+	if err := node.Insert(); err != nil {
+		log.Warnf("seed local engine node: %v", err)
+	}
+}
