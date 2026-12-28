@@ -17,6 +17,9 @@ import (
 func RebuildAll() error {
 	// 首次启动自动播种一个"本地引擎"节点(OM 自身 OpenResty),让融合开箱即用。
 	seedLocalEngineNode()
+	// 首启动为「默认策略」播种 4 条 uuWAF 参考自定义规则(默认关闭),
+	// 避免新用户在「自定义规则」页面看到空列表而误判功能不可用。
+	seedDefaultPolicyAndRules()
 
 	certs, err := (&db.Cert{}).GetAll()
 	if err != nil {

@@ -2,10 +2,14 @@
   <div>
     <div class="toolbar">
       <div class="muted">{{ hint }}</div>
+      <slot name="toolbar" :rows="rows" :refresh="load" />
       <button class="btn" @click="openAdd">{{ addLabel }}</button>
     </div>
 
-    <div class="card table-card">
+    <div v-if="!loading && rows.length === 0 && emptyHint" class="card">
+      <p class="empty">{{ emptyHint }}</p>
+    </div>
+    <div v-else class="card table-card">
       <table v-if="rows.length">
         <thead>
           <tr>
@@ -27,6 +31,7 @@
           </tr>
         </tbody>
       </table>
+      <p v-else-if="loading" class="empty">加载中…</p>
       <p v-else class="empty">暂无数据。</p>
     </div>
 
@@ -34,11 +39,16 @@
       <div class="modal form-modal">
         <h3>{{ editing ? '编辑 · ' + title : addLabel }}</h3>
 
+        <div v-if="formError" class="msg err">{{ formError }}</div>
+
         <section v-for="(grp, gi) in groups" :key="gi" class="sec">
           <div v-if="grp.title" class="sec-t">{{ grp.title }}</div>
           <div class="form-grid">
             <div v-for="f in grp.fields" :key="f.key" class="field" :class="spanClass(f)">
-              <label>{{ f.label }}</label>
+              <label>
+                {{ f.label }}
+                <span v-if="f.required" style="color: var(--danger)">*</span>
+              </label>
 
               <select v-if="f.type === 'select'" v-model="form[f.key]">
                 <option :value="undefined">— 请选择 —</option>
@@ -46,14 +56,28 @@
               </select>
 
               <label v-else-if="f.type === 'bool'" class="ck" style="height: 38px">
-                <input type="checkbox" v-model="form[f.key]" style="width: auto" /> 启用
+                <input type="checkbox" v-model="form[f.key]" style="width: auto" /> {{ form[f.key] ? '已启用' : '未启用' }}
               </label>
 
-              <textarea v-else-if="f.type === 'textarea'" v-model="form[f.key]" :placeholder="f.placeholder || ''"></textarea>
+              <div v-else-if="f.type === 'textarea'" class="ta-wrap">
+                <div v-if="f.templates && f.templates.length" class="ta-tools">
+                  <span class="muted">快速插入模板:</span>
+                  <button
+                    v-for="t in f.templates"
+                    :key="t.label"
+                    class="chip"
+                    type="button"
+                    @click="applyTemplate(f, t)"
+                  >{{ t.label }}</button>
+                </div>
+                <textarea v-model="form[f.key]" :placeholder="f.placeholder || ''" spellcheck="false"></textarea>
+              </div>
 
               <input v-else-if="f.type === 'number'" type="number" v-model.number="form[f.key]" :placeholder="f.placeholder || ''" />
 
               <input v-else :type="f.type === 'password' ? 'password' : 'text'" v-model="form[f.key]" :placeholder="f.placeholder || ''" />
+
+              <div v-if="f.help" class="cred-help" v-html="f.help"></div>
             </div>
           </div>
         </section>
@@ -74,6 +98,7 @@ export default {
     title: { type: String, required: true },
     addLabel: { type: String, default: '新增' },
     hint: { type: String, default: '' },
+    emptyHint: { type: String, default: '' },
     columns: { type: Array, required: true },
     fields: { type: Array, required: true },
     apiList: { type: Function, required: true },
@@ -82,9 +107,11 @@ export default {
     apiDel: { type: Function, required: true },
     dataKey: { type: String, default: '' },
     defaults: { type: Object, default: () => ({}) },
+    // 可选:保存前对 form 做业务级校验,返回字符串视为错误信息,返回空视为通过。
+    validator: { type: Function, default: null },
   },
   data() {
-    return { rows: [], show: false, editing: false, form: {}, saving: false }
+    return { rows: [], loading: true, show: false, editing: false, form: {}, saving: false, formError: '' }
   },
   computed: {
     // 按字段的 section 分组(相邻同 section 归入同一区块;无 section 归入无标题区块)
@@ -109,12 +136,15 @@ export default {
       return ''
     },
     async load() {
+      this.loading = true
       try {
         const r = await this.apiList()
         this.rows = this.dataKey ? r[this.dataKey] || [] : Array.isArray(r) ? r : []
         this.$emit('loaded', r)
       } catch (e) {
         this.$emit('flash', { text: '加载失败:' + e.message, type: 'err' })
+      } finally {
+        this.loading = false
       }
     },
     render(c, r) {
@@ -127,15 +157,49 @@ export default {
     },
     openAdd() {
       this.editing = false
-      this.form = { ...this.defaults }
+      // defaults 深拷贝一次,避免用户改一条时污染下一条。
+      this.form = JSON.parse(JSON.stringify(this.defaults || {}))
+      this.formError = ''
       this.show = true
     },
     openEdit(r) {
       this.editing = true
       this.form = JSON.parse(JSON.stringify(r))
+      this.formError = ''
       this.show = true
     },
+    applyTemplate(field, tpl) {
+      // 模板可以覆盖整个字段值(replace),也可以追加到已有内容之后(默认追加)。
+      if (!tpl || !tpl.content) return
+      const cur = this.form[field.key] || ''
+      if (tpl.replace || !cur.trim()) {
+        this.form[field.key] = tpl.content
+      } else {
+        this.form[field.key] = cur.replace(/\s*$/, '') + '\n\n' + tpl.content
+      }
+    },
+    validateForm() {
+      // 依次遍历 required 字段,遇到空值立即返回中文提示。
+      for (const f of this.fields) {
+        if (!f.required) continue
+        const v = this.form[f.key]
+        if (v === undefined || v === null || v === '' || (typeof v === 'number' && v === 0 && f.type !== 'number')) {
+          return `${f.label} 不能为空`
+        }
+      }
+      if (this.validator) {
+        const msg = this.validator(this.form)
+        if (msg) return msg
+      }
+      return ''
+    },
     async save() {
+      const err = this.validateForm()
+      if (err) {
+        this.formError = err
+        return
+      }
+      this.formError = ''
       this.saving = true
       try {
         if (this.editing) await this.apiUpdate(this.form)
@@ -162,3 +226,10 @@ export default {
   },
 }
 </script>
+
+<style scoped>
+.ta-wrap textarea { min-height: 220px; }
+.ta-tools { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; font-size: 12px; color: var(--muted); flex-wrap: wrap; }
+.ta-tools .chip { border: 1px dashed var(--line); background: #f8fafc; border-radius: 999px; padding: 3px 10px; cursor: pointer; font-size: 12px; }
+.ta-tools .chip:hover { border-color: var(--primary); color: var(--primary); }
+</style>

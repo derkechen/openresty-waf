@@ -19,12 +19,16 @@ local _M = {
 }
 
 local kv = ngx.shared.kvdb
+local ipblock = ngx.shared.ipblock or kv
 
 -- 请求上下文与工具函数,暴露给规则脚本(全局 waf)。
 local ctx = {
     RULE_BLOCK = _M.RULE_BLOCK,
     RULE_REDIRECT = _M.RULE_REDIRECT,
     ipCache = kv,
+    -- ipBlock:独立的 IP 计数容器,用于「高频攻击/高频错误」这类基于历史命中数的规则。
+    -- 由本文件的 _M.run()(命中拦截)与 _M.on_log()(4xx/5xx 响应)共同维护。
+    ipBlock = ipblock,
     toLower = function(s)
         return s and string.lower(s) or ""
     end,
@@ -36,6 +40,24 @@ local ctx = {
         if not s or not suffix then return false end
         local rev = #s - #suffix + 1
         return rev >= 1 and string.sub(s, rev) == suffix
+    end,
+    -- pmMatch:subject 包含 patterns 中任意一项即返回 true(uuWAF 常见用法)。
+    pmMatch = function(subject, patterns)
+        if not subject or type(patterns) ~= "table" then return false end
+        for _, p in ipairs(patterns) do
+            if p and #p > 0 and string.find(subject, p, 1, true) then
+                return true
+            end
+        end
+        return false
+    end,
+    -- inArray:线性查找,uuWAF 高频错误规则中判断 status 是否在允许集合内。
+    inArray = function(needle, arr)
+        if type(arr) ~= "table" then return false end
+        for _, v in ipairs(arr) do
+            if v == needle then return true end
+        end
+        return false
     end,
     getVar = function(name)
         return ngx_var[name]
@@ -89,9 +111,24 @@ function _M.run()
     for i = 1, #rules do
         local res = rules[i]()
         if res == _M.RULE_BLOCK then
+            -- 累计「本 IP 被规则拦截的次数」,供「高频攻击防护」等跨请求规则使用。
+            -- 键名与 uuWAF 保持直觉一致:直接使用 IP,窗口 1 小时。
+            if ctx.ip ~= "" then
+                pcall(function() ipblock:incr(ctx.ip, 1, 0, 3600) end)
+            end
             return ctx.block(false)
         end
     end
+end
+
+-- log 阶段:统计 4xx/5xx 响应,便于「高频错误防护」在后续请求里做前置封禁。
+-- 键使用 "e-<ip>" 前缀,与拦截计数(裸 <ip>)隔离。
+function _M.on_log()
+    local ip = ngx_var.remote_addr
+    if not ip or ip == "" then return end
+    local status = tonumber(ngx_var.status) or 0
+    if status < 400 then return end
+    pcall(function() ipblock:incr("e-" .. ip, 1, 0, 600) end)
 end
 
 return _M

@@ -1,7 +1,10 @@
 package web
 
 import (
+	"fmt"
 	"net/http"
+	"strings"
+
 	"om/pkg/db"
 	"om/pkg/waf"
 
@@ -55,6 +58,35 @@ func triggerWafSync() {
 			log.Warnf("waf async sync: %v", err)
 		}
 	}()
+}
+
+// validateWafRule 对新增/更新自定义规则做必填与基本合法性检查:
+//   - policy_id 必须存在且策略启用;
+//   - name 不能为空且长度合理(UI 列表需要辨认);
+//   - content 不能为空,否则渲染出的 lua 文件永远只会执行站点限定 guard,
+//     用户会误以为“规则已生效”。
+//
+// 返回非空字符串视为错误信息,调用方将其作为 JSON error 直接回给前端。
+func validateWafRule(r *db.WafRule) string {
+	if r.PolicyId == 0 {
+		return "必须选择所属策略(先在「防护策略」创建并保存)"
+	}
+	var pol db.WafPolicy
+	if err := pol.Get(r.PolicyId); err != nil {
+		return fmt.Sprintf("策略 #%d 不存在,请重新选择", r.PolicyId)
+	}
+	name := strings.TrimSpace(r.Name)
+	if name == "" {
+		return "规则名称不能为空"
+	}
+	if len([]rune(name)) > 64 {
+		return "规则名称最长 64 字符"
+	}
+	if strings.TrimSpace(r.Content) == "" {
+		return "Lua 规则内容不能为空(至少写 `return false`)"
+	}
+	r.Name = name
+	return ""
 }
 
 // ---------- nodes ----------
@@ -177,18 +209,33 @@ func addWafRule(c echo.Context) error {
 	if err := c.Bind(&r); err != nil {
 		return wafErr(c, err)
 	}
+	if msg := validateWafRule(&r); msg != "" {
+		return wafErr(c, fmt.Errorf("%s", msg))
+	}
+	if r.Stage == "" {
+		r.Stage = "request"
+	}
+	if r.ThreatLevel == "" {
+		r.ThreatLevel = "medium"
+	}
 	r.ID = 0
 	if err := r.Insert(); err != nil {
 		return wafErr(c, err)
 	}
 	triggerWafSync()
-	return c.JSON(http.StatusOK, "OK")
+	return c.JSON(http.StatusOK, echo.Map{"ok": true, "id": r.ID})
 }
 
 func setWafRule(c echo.Context) error {
 	var r db.WafRule
 	if err := c.Bind(&r); err != nil {
 		return wafErr(c, err)
+	}
+	if r.ID == 0 {
+		return wafErr(c, fmt.Errorf("缺少规则 id"))
+	}
+	if msg := validateWafRule(&r); msg != "" {
+		return wafErr(c, fmt.Errorf("%s", msg))
 	}
 	if err := r.Update(); err != nil {
 		return wafErr(c, err)
