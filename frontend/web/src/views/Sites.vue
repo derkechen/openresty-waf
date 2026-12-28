@@ -40,92 +40,107 @@
           </tr>
         </tbody>
       </table>
-      <p v-else class="empty">还没有站点。点击右上角「新增站点」创建第一个站点。</p>
+      <p v-else class="empty">还没有站点。点击右上角「新增站点」开始 —— 需先在「上游」定义后端服务器、在「证书 / DNS」准备好 HTTPS 证书。</p>
     </div>
 
     <div v-if="show" class="modal-mask" @click.self="show = false">
-      <div class="modal site-modal">
+      <div class="modal form-modal">
         <h3>{{ editing ? '编辑站点 · ' + (form.name || '#' + form.id) : '新增站点' }}</h3>
 
         <!-- 基本信息 -->
         <section class="sec">
-          <div class="sec-t">基本信息</div>
-          <div class="field">
+          <div class="field" style="margin-bottom: 0">
             <label>站点名称</label>
-            <input v-model="form.name" placeholder="如 boyu 官网" />
+            <input v-model="form.name" placeholder="如 boyu-官网" />
           </div>
         </section>
 
         <!-- 域名 -->
         <section class="sec">
-          <div class="sec-t">域名<span class="sec-h">一行填一个,支持通配符 *.example.com</span></div>
-          <div v-for="(d, i) in form.domains" :key="'d' + i" class="dyn-row domain-row">
-            <input v-model="form.domains[i]" placeholder="example.com" @keyup.enter="onDomainEnter(i)" />
-            <button class="icon-btn" :disabled="form.domains.length <= 1" title="删除该域名" @click="removeDomain(i)">✕</button>
+          <div class="sec-t">域名<span class="sec-h">一行一个,可添加多行</span></div>
+          <div class="dyn-row domain-row" v-for="(d, i) in form.domains" :key="'d' + i">
+            <input v-model="form.domains[i]" placeholder="example.com" />
+            <button class="icon-btn" :disabled="form.domains.length <= 1" title="删除该域名" @click="form.domains.splice(i, 1)">✕</button>
           </div>
-          <button class="link-btn" @click="addDomain">＋ 添加域名</button>
+          <button class="link-btn" @click="form.domains.push('')">＋ 添加域名</button>
         </section>
 
         <!-- 监听端口 -->
         <section class="sec">
-          <div class="sec-t">监听端口<span class="sec-h">HTTPS 端口需勾选 SSL 并选择证书</span></div>
+          <div class="sec-t">监听端口<span class="sec-h">勾选 HTTPS 的端口需在下方选择证书;通配符/HTTPS 建议同时监听 80 用于跳转</span></div>
           <div class="quick-add">
-            <button class="chip" @click="addPreset(80, false)">＋ HTTP :80</button>
-            <button class="chip" @click="addPreset(443, true)">＋ HTTPS :443</button>
+            <button class="chip" @click="addPreset(80, false)">+ 80 (HTTP)</button>
+            <button class="chip" @click="addPreset(443, true)">+ 443 (HTTPS)</button>
+            <button class="chip" @click="addPreset(8080, false)">+ 8080</button>
+            <button class="chip" @click="addPreset(8443, true)">+ 8443 (HTTPS)</button>
           </div>
-          <div class="list-head listener-head"><span>端口</span><span>SSL</span><span></span></div>
+          <div class="list-head listener-head"><span>端口</span><span>HTTPS (SSL)</span><span></span></div>
           <div v-for="(l, i) in form.listeners" :key="'l' + i" class="dyn-row listener-row">
-            <input type="number" v-model.number="form.listeners[i].port" placeholder="8080" min="1" max="65535" />
-            <label class="ck"><input type="checkbox" v-model="form.listeners[i].ssl" style="width: auto" /> 启用</label>
-            <button class="icon-btn" :disabled="form.listeners.length <= 1" title="删除该端口" @click="removeListener(i)">✕</button>
+            <input type="number" v-model.number="form.listeners[i].port" placeholder="80" min="1" max="65535" />
+            <label class="ck">
+              <input type="checkbox" v-model="form.listeners[i].ssl" style="width: auto" /> {{ form.listeners[i].ssl ? '已启用' : '不启用' }}
+            </label>
+            <button class="icon-btn" :disabled="form.listeners.length <= 1" title="删除该端口" @click="form.listeners.splice(i, 1)">✕</button>
           </div>
-          <button class="link-btn" @click="addListener">＋ 添加端口</button>
+          <button class="link-btn" @click="form.listeners.push({ port: null, ssl: false })">＋ 添加端口</button>
+        </section>
+
+        <!-- 证书 -->
+        <section class="sec">
+          <div class="field" style="margin-bottom: 0">
+            <label>HTTPS 证书</label>
+            <select v-model.number="form.cert_id">
+              <option :value="0">— 不使用 / 无 —</option>
+              <option v-for="o in certOptions" :key="o.value" :value="o.value">{{ o.label }}</option>
+            </select>
+          </div>
+          <p v-if="hasSslListener && !form.cert_id" class="hint-warn">
+            存在 HTTPS 监听端口但未选择证书,保存会失败。请先在
+            <a @click="go('certs')">证书 / DNS</a>
+            申请或上传证书后回来选择。
+          </p>
+          <p v-else-if="!certOptions.length" class="hint-warn">
+            还没有可用证书,可到
+            <a @click="go('certs')">证书 / DNS</a>
+            页申请。
+          </p>
         </section>
 
         <!-- 转发规则 -->
         <section class="sec">
-          <div class="sec-t">转发规则<span class="sec-h">把某个路径反向代理到已存在的上游</span></div>
-          <div class="list-head loc-head"><span>路径 path</span><span>协议</span><span>上游 upstream</span><span>上游路径</span><span></span></div>
+          <div class="sec-t">转发规则<span class="sec-h">把路径反代到某个上游(后端服务器组)</span></div>
+          <div v-if="!upstreamOptions.length" class="hint-warn" style="margin-top: 0; margin-bottom: 10px">
+            还没有上游,请先到
+            <a @click="go('upstreams')">上游</a>
+            页创建后端服务器组。
+          </div>
+          <div class="list-head loc-head"><span>路径</span><span>协议</span><span>上游</span><span>上游路径</span><span></span></div>
           <div v-for="(loc, i) in form.locations" :key="'loc' + i" class="dyn-row loc-row">
             <input v-model="form.locations[i].path" placeholder="/" />
             <select v-model="form.locations[i].protocol">
               <option value="http">http</option>
               <option value="https">https</option>
             </select>
-            <select v-model="form.locations[i].upstream_id">
-              <option :value="undefined" disabled>— 选择上游 —</option>
+            <select v-model.number="form.locations[i].upstream_id">
+              <option :value="0">— 选择上游 —</option>
               <option v-for="o in upstreamOptions" :key="o.value" :value="o.value">{{ o.label }}</option>
             </select>
-            <input v-model="form.locations[i].upstream_path" placeholder="/" />
-            <button class="icon-btn" :disabled="form.locations.length <= 1" title="删除该规则" @click="removeLocation(i)">✕</button>
+            <input v-model="form.locations[i].upstream_path" placeholder="/ (转发到上游的路径)" />
+            <button class="icon-btn" :disabled="form.locations.length <= 1" title="删除该规则" @click="form.locations.splice(i, 1)">✕</button>
           </div>
           <button class="link-btn" @click="addLocation">＋ 添加转发规则</button>
-          <p v-if="!upstreamOptions.length" class="hint-warn">还没有上游,无法选择。请先到 <a @click="go('upstreams')">上游管理</a> 新建上游后回来选择。</p>
         </section>
 
-        <!-- 证书 -->
-        <section class="sec">
-          <div class="sec-t">SSL 证书</div>
-          <div class="field">
-            <label>证书</label>
-            <select v-model="form.cert_id">
-              <option :value="0">— 不启用 / 无 —</option>
-              <option v-for="o in certOptions" :key="o.value" :value="o.value">{{ o.label }}</option>
-            </select>
-            <p v-if="!certOptions.length" class="hint-warn">还没有可用证书。请先到 <a @click="go('certs')">证书 / DNS</a> 申请或上传证书。</p>
-          </div>
-        </section>
-
-        <!-- 功能开关 -->
+        <!-- 开关 -->
         <section class="sec">
           <div class="sec-t">功能开关</div>
           <div class="switch-grid">
-            <label class="ck"><input type="checkbox" v-model="form.force_ssl" style="width: auto" /> 强制 HTTPS</label>
+            <label class="ck"><input type="checkbox" v-model="form.force_ssl" style="width: auto" /> 强制 HTTPS 跳转</label>
             <label class="ck"><input type="checkbox" v-model="form.hsts" style="width: auto" /> HSTS</label>
             <label class="ck"><input type="checkbox" v-model="form.http2" style="width: auto" /> HTTP/2</label>
-            <label class="ck"><input type="checkbox" v-model="form.ipv6" style="width: auto" /> 监听 IPv6</label>
             <label class="ck"><input type="checkbox" v-model="form.cache" style="width: auto" /> 静态缓存</label>
             <label class="ck"><input type="checkbox" v-model="form.gzip" style="width: auto" /> Gzip 压缩</label>
+            <label class="ck"><input type="checkbox" v-model="form.ipv6" style="width: auto" /> 监听 IPv6</label>
           </div>
         </section>
 
@@ -142,20 +157,6 @@
 <script>
 import { api } from '../api'
 
-// 兼容后端返回的 JSON 字符串或已解析数组
-function safeArr(v) {
-  if (Array.isArray(v)) return v
-  if (typeof v === 'string' && v.trim()) {
-    try {
-      const p = JSON.parse(v)
-      return Array.isArray(p) ? p : []
-    } catch {
-      return []
-    }
-  }
-  return []
-}
-
 function blankForm() {
   return {
     id: 0,
@@ -165,14 +166,14 @@ function blankForm() {
       { port: 80, ssl: false },
       { port: 443, ssl: true },
     ],
-    locations: [{ path: '/', protocol: 'http', upstream_id: undefined, upstream_path: '/' }],
     cert_id: 0,
-    force_ssl: true,
-    hsts: false,
-    http2: false,
+    locations: [{ path: '/', protocol: 'http', upstream_id: 0, upstream_path: '/' }],
+    http2: true,
     ipv6: false,
     cache: false,
-    gzip: false,
+    gzip: true,
+    force_ssl: true,
+    hsts: false,
   }
 }
 
@@ -189,6 +190,11 @@ export default {
       form: blankForm(),
     }
   },
+  computed: {
+    hasSslListener() {
+      return this.form.listeners.some((l) => l.ssl && Number(l.port) > 0)
+    },
+  },
   async mounted() {
     await this.load()
   },
@@ -203,70 +209,49 @@ export default {
         this.$emit('flash', { text: '加载失败:' + e.message, type: 'err' })
       }
     },
-
-    // ---- 展示辅助 ----
-    parseArr(v) {
-      return safeArr(v)
-    },
-    shortList(arr) {
-      const s = (arr || []).join(', ')
-      if (!s) return '-'
-      return s.length > 48 ? s.slice(0, 48) + '…' : s
-    },
-    listenersSummary(v) {
-      const ls = safeArr(v)
-      if (!ls.length) return '-'
-      return ls.map((l) => l.port + (l.ssl ? ' (SSL)' : '')).join(', ')
-    },
-    certName(id) {
-      id = Number(id) || 0
-      if (!id) return '无'
-      const o = this.certOptions.find((c) => Number(c.value) === id)
-      return o ? o.label : '#' + id
-    },
-    flashErr(text) {
-      this.$emit('flash', { text, type: 'err' })
-    },
     go(name) {
       this.show = false
       this.$router.push({ name })
     },
-
-    // ---- 域名 ----
-    addDomain() {
-      this.form.domains.push('')
-    },
-    onDomainEnter(i) {
-      if (i === this.form.domains.length - 1 && (this.form.domains[i] || '').trim()) {
-        this.form.domains.push('')
+    parseArr(v) {
+      try {
+        const a = typeof v === 'string' ? JSON.parse(v) : v
+        return Array.isArray(a) ? a : []
+      } catch {
+        return []
       }
     },
-    removeDomain(i) {
-      if (this.form.domains.length > 1) this.form.domains.splice(i, 1)
+    shortList(arr) {
+      if (!arr || !arr.length) return '-'
+      const s = arr.join(', ')
+      return s.length > 56 ? s.slice(0, 56) + '…' : s
     },
-
-    // ---- 监听端口 ----
+    listenersSummary(v) {
+      const arr = this.parseArr(v)
+      if (!arr.length) return '-'
+      return arr.map((l) => l.port + (l.ssl ? '(SSL)' : '')).join(', ')
+    },
+    certName(id) {
+      const o = this.certOptions.find((x) => x.value === id)
+      return o ? o.label : id ? '#' + id : '-'
+    },
+    flashErr(text) {
+      this.$emit('flash', { text, type: 'err' })
+    },
     addPreset(port, ssl) {
-      if (!this.form.listeners.some((l) => Number(l.port) === port)) {
+      if (this.form.listeners.some((l) => Number(l.port) === port)) return
+      const empty = this.form.listeners.find((l) => !l.port)
+      if (empty) {
+        empty.port = port
+        empty.ssl = ssl
+      } else {
         this.form.listeners.push({ port, ssl })
       }
     },
-    addListener() {
-      this.form.listeners.push({ port: null, ssl: false })
-    },
-    removeListener(i) {
-      if (this.form.listeners.length > 1) this.form.listeners.splice(i, 1)
-    },
-
-    // ---- 转发规则 ----
     addLocation() {
-      this.form.locations.push({ path: '/', protocol: 'http', upstream_id: undefined, upstream_path: '/' })
-    },
-    removeLocation(i) {
-      if (this.form.locations.length > 1) this.form.locations.splice(i, 1)
+      this.form.locations.push({ path: '/', protocol: 'http', upstream_id: 0, upstream_path: '/' })
     },
 
-    // ---- 打开表单 ----
     openAdd() {
       this.editing = false
       this.form = blankForm()
@@ -274,91 +259,92 @@ export default {
     },
     openEdit(r) {
       this.editing = true
-      const domains = safeArr(r.domains)
-      const listeners = safeArr(r.listeners).map((l) => ({ port: Number(l.port), ssl: !!l.ssl }))
-      const locations = safeArr(r.locations).map((l) => ({
+      const listeners = this.parseArr(r.listeners).map((l) => ({ port: l.port, ssl: !!l.ssl }))
+      const locations = this.parseArr(r.locations).map((l) => ({
         path: l.path || '/',
         protocol: l.protocol || 'http',
-        upstream_id: Number(l.upstream_id) || undefined,
+        upstream_id: l.upstream_id || 0,
         upstream_path: l.upstream_path || '/',
       }))
+      const domains = this.parseArr(r.domains)
       this.form = {
         id: r.id,
         name: r.name || '',
         domains: domains.length ? domains.slice() : [''],
         listeners: listeners.length ? listeners : [{ port: 80, ssl: false }],
-        locations: locations.length ? locations : [{ path: '/', protocol: 'http', upstream_id: undefined, upstream_path: '/' }],
-        cert_id: Number(r.cert_id) || 0,
-        force_ssl: !!r.force_ssl,
-        hsts: !!r.hsts,
+        cert_id: r.cert_id || 0,
+        locations: locations.length ? locations : [{ path: '/', protocol: 'http', upstream_id: 0, upstream_path: '/' }],
         http2: !!r.http2,
         ipv6: !!r.ipv6,
         cache: !!r.cache,
         gzip: !!r.gzip,
+        force_ssl: !!r.force_ssl,
+        hsts: !!r.hsts,
       }
       this.show = true
     },
 
-    // ---- 保存:把结构化输入组装成后端需要的 JSON ----
     async save() {
       const name = (this.form.name || '').trim()
       if (!name) return this.flashErr('请填写站点名称')
 
-      const domains = [...new Set(this.form.domains.map((d) => (d || '').trim()).filter(Boolean))]
-      if (!domains.length) return this.flashErr('至少填写一个域名')
+      const domains = Array.from(
+        new Set(this.form.domains.map((d) => (d || '').trim().toLowerCase()).filter(Boolean))
+      )
+      if (!domains.length) return this.flashErr('请至少填写一个域名')
+      const dregx = /^(\*\.)?[0-9a-z]([0-9a-z-]{0,61}[0-9a-z])?(\.[0-9a-z]([0-9a-z-]{0,61}[0-9a-z])?)+$/
+      for (const d of domains) {
+        if (!dregx.test(d)) return this.flashErr('域名格式不正确:' + d)
+      }
 
+      const listeners = this.form.listeners
+        .map((l) => ({ port: Number(l.port), ssl: !!l.ssl }))
+        .filter((l) => l.port > 0 && l.port <= 65535)
+      if (!listeners.length) return this.flashErr('请至少配置一个有效监听端口')
       const seen = new Set()
-      const listeners = []
-      for (const l of this.form.listeners) {
-        const port = Number(l.port)
-        if (!port || port < 1 || port > 65535) return this.flashErr('监听端口无效:' + l.port)
-        if (seen.has(port)) continue
-        seen.add(port)
-        listeners.push({ port, ssl: !!l.ssl })
-      }
-      if (!listeners.length) return this.flashErr('至少添加一个监听端口')
-
-      const certId = Number(this.form.cert_id) || 0
-      if (listeners.some((l) => l.ssl) && !certId) {
-        return this.flashErr('存在启用 SSL 的监听端口,请先选择证书')
+      for (const l of listeners) {
+        if (seen.has(l.port)) return this.flashErr('监听端口重复:' + l.port)
+        seen.add(l.port)
       }
 
-      const locations = []
-      for (const loc of this.form.locations) {
-        const path = (loc.path || '').trim()
-        if (!path) return this.flashErr('转发规则的路径不能为空')
-        const uid = Number(loc.upstream_id) || 0
-        if (!uid) return this.flashErr('请为每条转发规则选择上游(upstream)')
-        locations.push({
-          path,
-          protocol: loc.protocol || 'http',
-          upstream_id: uid,
-          upstream_path: (loc.upstream_path || '').trim() || '/',
-        })
+      const locations = this.form.locations.filter((l) => (l.path || '').trim() && Number(l.upstream_id) > 0)
+      if (!locations.length) return this.flashErr('请至少配置一条转发规则并选择上游')
+      for (const l of locations) {
+        if (!/^\//.test(l.path.trim())) return this.flashErr('转发路径需以 / 开头:' + l.path)
       }
-      if (!locations.length) return this.flashErr('至少添加一条转发规则')
+
+      if (listeners.some((l) => l.ssl) && !this.form.cert_id) {
+        return this.flashErr('存在 HTTPS 监听端口,请先选择证书')
+      }
 
       const payload = {
+        id: this.form.id,
         name,
         domains: JSON.stringify(domains),
         listeners: JSON.stringify(listeners),
-        locations: JSON.stringify(locations),
-        cert_id: certId,
-        force_ssl: !!this.form.force_ssl,
-        hsts: !!this.form.hsts,
-        http2: !!this.form.http2,
-        ipv6: !!this.form.ipv6,
-        cache: !!this.form.cache,
-        gzip: !!this.form.gzip,
+        locations: JSON.stringify(
+          locations.map((l) => ({
+            path: l.path.trim(),
+            protocol: l.protocol,
+            upstream_id: Number(l.upstream_id),
+            upstream_path: (l.upstream_path || '/').trim() || '/',
+          }))
+        ),
+        cert_id: this.form.cert_id || 0,
+        http2: this.form.http2,
+        ipv6: this.form.ipv6,
+        cache: this.form.cache,
+        gzip: this.form.gzip,
+        force_ssl: this.form.force_ssl,
+        hsts: this.form.hsts,
       }
-      if (this.editing) payload.id = this.form.id
 
       this.saving = true
       try {
         if (this.editing) await api.setSite(payload)
         else await api.addSite(payload)
         this.show = false
-        this.$emit('flash', { text: '已保存', type: 'ok' })
+        this.$emit('flash', { text: '已保存并热加载', type: 'ok' })
         await this.load()
       } catch (e) {
         this.$emit('flash', { text: '保存失败:' + e.message, type: 'err' })
@@ -368,7 +354,7 @@ export default {
     },
 
     async del(r) {
-      if (!confirm('确认删除站点「' + r.name + '」?删除后会自动触发防护规则重新下发。')) return
+      if (!confirm('确认删除站点「' + r.name + '」?删除后会自动触发热加载与防护规则重新下发。')) return
       try {
         await api.delSites([r.id])
         this.$emit('flash', { text: '已删除', type: 'ok' })
@@ -380,151 +366,3 @@ export default {
   },
 }
 </script>
-
-<style scoped>
-.table-card {
-  padding: 0;
-  overflow: hidden;
-}
-.empty {
-  padding: 32px;
-  text-align: center;
-  color: var(--muted);
-  margin: 0;
-}
-
-.site-modal {
-  width: 800px;
-}
-.sec {
-  border-top: 1px solid var(--line);
-  padding: 14px 0;
-}
-.sec:first-of-type {
-  border-top: 0;
-  padding-top: 2px;
-}
-.sec-t {
-  font-weight: 600;
-  margin-bottom: 10px;
-}
-.sec-h {
-  font-weight: 400;
-  color: var(--muted);
-  font-size: 12px;
-  margin-left: 8px;
-}
-
-.dyn-row {
-  display: grid;
-  gap: 8px;
-  align-items: center;
-  margin-bottom: 8px;
-}
-.domain-row {
-  grid-template-columns: 1fr 34px;
-}
-.listener-row {
-  grid-template-columns: 1fr 110px 34px;
-}
-.loc-row {
-  grid-template-columns: 1.1fr 0.75fr 1.3fr 1fr 34px;
-}
-
-.list-head {
-  display: grid;
-  gap: 8px;
-  font-size: 12px;
-  color: var(--muted);
-  margin-bottom: 6px;
-}
-.listener-head {
-  grid-template-columns: 1fr 110px 34px;
-}
-.loc-head {
-  grid-template-columns: 1.1fr 0.75fr 1.3fr 1fr 34px;
-}
-
-.icon-btn {
-  border: 1px solid var(--line);
-  background: #fff;
-  color: var(--muted);
-  border-radius: 8px;
-  width: 34px;
-  height: 34px;
-  cursor: pointer;
-  line-height: 1;
-}
-.icon-btn:hover:not(:disabled) {
-  border-color: var(--danger);
-  color: var(--danger);
-}
-.icon-btn:disabled {
-  opacity: 0.35;
-  cursor: not-allowed;
-}
-
-.link-btn {
-  background: none;
-  border: 0;
-  color: var(--primary);
-  cursor: pointer;
-  padding: 4px 0;
-  font-size: 13px;
-}
-.link-btn:hover {
-  text-decoration: underline;
-}
-
-.quick-add {
-  display: flex;
-  gap: 8px;
-  margin-bottom: 12px;
-}
-.chip {
-  border: 1px dashed var(--line);
-  background: #f8fafc;
-  border-radius: 999px;
-  padding: 5px 12px;
-  cursor: pointer;
-  font-size: 12px;
-  color: var(--text);
-}
-.chip:hover {
-  border-color: var(--primary);
-  color: var(--primary);
-}
-
-.switch-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 10px 16px;
-}
-.ck {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  color: var(--text);
-}
-
-.hint-warn {
-  color: var(--warn);
-  font-size: 12px;
-  margin: 8px 0 0;
-}
-.hint-warn a {
-  cursor: pointer;
-  text-decoration: underline;
-}
-
-.modal-actions {
-  margin-top: 8px;
-}
-
-@media (max-width: 640px) {
-  .switch-grid {
-    grid-template-columns: repeat(2, 1fr);
-  }
-}
-</style>

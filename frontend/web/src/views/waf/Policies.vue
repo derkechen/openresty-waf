@@ -32,12 +32,12 @@ export default {
         { key: 'cc_block_time', label: '封禁(秒)' },
       ],
       fields: [
-        { key: 'name', label: '策略名称' },
-        { key: 'enabled', label: '启用', type: 'bool' },
-        { key: 'cc_window', label: 'CC 统计窗口(秒)', type: 'number' },
-        { key: 'cc_threshold', label: 'CC 阈值(窗口内请求数)', type: 'number' },
-        { key: 'cc_block_time', label: '超限封禁时长(秒)', type: 'number' },
-        { key: 'remark', label: '备注' },
+        { key: 'name', label: '策略名称', section: '基本信息' },
+        { key: 'enabled', label: '启用', type: 'bool', section: '基本信息' },
+        { key: 'cc_window', label: 'CC 统计窗口(秒)', type: 'number', section: 'CC 防护' },
+        { key: 'cc_threshold', label: 'CC 阈值(窗口内请求数)', type: 'number', section: 'CC 防护' },
+        { key: 'cc_block_time', label: '超限封禁时长(秒)', type: 'number', section: 'CC 防护' },
+        { key: 'remark', label: '备注', section: '其他', full: true },
       ],
     }
   },

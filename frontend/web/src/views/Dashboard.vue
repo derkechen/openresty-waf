@@ -1,14 +1,17 @@
 <template>
   <div>
-    <div class="grid cols-4">
-      <div class="stat"><div class="num">{{ stats.sites ?? '-' }}</div><div class="lbl">站点</div></div>
-      <div class="stat"><div class="num">{{ stats.certs ?? '-' }}</div><div class="lbl">证书</div></div>
-      <div class="stat"><div class="num">{{ stats.upstreams ?? '-' }}</div><div class="lbl">上游</div></div>
-      <div class="stat"><div class="num">{{ stats.users ?? '-' }}</div><div class="lbl">用户</div></div>
+    <div class="card">
+      <div class="toolbar"><h3 class="card-h">资源概览</h3></div>
+      <div class="grid cols-4">
+        <div class="stat"><div class="num">{{ stats.sites ?? '-' }}</div><div class="lbl">站点</div></div>
+        <div class="stat"><div class="num">{{ stats.certs ?? '-' }}</div><div class="lbl">证书</div></div>
+        <div class="stat"><div class="num">{{ stats.upstreams ?? '-' }}</div><div class="lbl">上游</div></div>
+        <div class="stat"><div class="num">{{ stats.users ?? '-' }}</div><div class="lbl">用户</div></div>
+      </div>
     </div>
 
-    <div class="card" style="margin-top: 16px">
-      <div class="toolbar"><h3 style="margin: 0">实时资源</h3></div>
+    <div class="card">
+      <div class="toolbar"><h3 class="card-h">实时资源</h3></div>
       <div class="grid cols-4">
         <div class="stat"><div class="num">{{ fmt(rts.cpu) }}%</div><div class="lbl">CPU</div></div>
         <div class="stat"><div class="num">{{ fmt(rts.mem) }}%</div><div class="lbl">内存</div></div>
@@ -17,8 +20,9 @@
       </div>
     </div>
 
-    <div class="card">
-      <div class="toolbar"><h3 style="margin: 0">uuWAF 下发状态</h3>
+    <div class="card table-card">
+      <div class="toolbar" style="padding: 16px 16px 0">
+        <h3 class="card-h">uuWAF 下发状态</h3>
         <button class="btn ghost sm" @click="loadStatus">刷新</button>
       </div>
       <table v-if="states.length">
@@ -33,7 +37,7 @@
           </tr>
         </tbody>
       </table>
-      <p v-else class="muted">尚无下发记录。请在「站点防护绑定」关联站点与策略,或点击右上角「全量下发 uuWAF」。</p>
+      <p v-else class="empty">尚无下发记录。请在「站点防护绑定」关联站点与策略,或点击顶栏「全量下发 uuWAF」。</p>
     </div>
   </div>
 </template>
@@ -70,3 +74,13 @@ export default {
   },
 }
 </script>
+
+<style scoped>
+.card-h {
+  margin: 0;
+  font-size: 15px;
+}
+.table-card .toolbar {
+  margin-bottom: 12px;
+}
+</style>

@@ -5,51 +5,60 @@
       <button class="btn" @click="openAdd">{{ addLabel }}</button>
     </div>
 
-    <table v-if="rows.length">
-      <thead>
-        <tr>
-          <th v-for="c in columns" :key="c.key">{{ c.label }}</th>
-          <th style="width: 140px">操作</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr v-for="r in rows" :key="r.id">
-          <td v-for="c in columns" :key="c.key">
-            <span v-if="c.type === 'bool'" class="tag" :class="r[c.key] ? 'ok' : 'off'">{{ r[c.key] ? '是' : '否' }}</span>
-            <span v-else-if="c.type === 'code'" class="muted">{{ truncate(r[c.key]) }}</span>
-            <span v-else>{{ render(c, r) }}</span>
-          </td>
-          <td>
-            <button class="btn ghost sm" @click="openEdit(r)">编辑</button>
-            <button class="btn danger sm" @click="del(r)">删除</button>
-          </td>
-        </tr>
-      </tbody>
-    </table>
-    <p v-else class="muted">暂无数据。</p>
+    <div class="card table-card">
+      <table v-if="rows.length">
+        <thead>
+          <tr>
+            <th v-for="c in columns" :key="c.key">{{ c.label }}</th>
+            <th style="width: 140px">操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="r in rows" :key="r.id">
+            <td v-for="c in columns" :key="c.key">
+              <span v-if="c.type === 'bool'" class="tag" :class="r[c.key] ? 'ok' : 'off'">{{ r[c.key] ? '是' : '否' }}</span>
+              <span v-else-if="c.type === 'code'" class="muted">{{ truncate(r[c.key]) }}</span>
+              <span v-else>{{ render(c, r) }}</span>
+            </td>
+            <td>
+              <button class="btn ghost sm" @click="openEdit(r)">编辑</button>
+              <button class="btn danger sm" @click="del(r)">删除</button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <p v-else class="empty">暂无数据。</p>
+    </div>
 
     <div v-if="show" class="modal-mask" @click.self="show = false">
-      <div class="modal">
+      <div class="modal form-modal">
         <h3>{{ editing ? '编辑 · ' + title : addLabel }}</h3>
-        <div v-for="f in fields" :key="f.key" class="field">
-          <label>{{ f.label }}</label>
 
-          <select v-if="f.type === 'select'" v-model="form[f.key]">
-            <option :value="undefined">— 请选择 —</option>
-            <option v-for="o in (f.options || [])" :key="o.value" :value="o.value">{{ o.label }}</option>
-          </select>
+        <section v-for="(grp, gi) in groups" :key="gi" class="sec">
+          <div v-if="grp.title" class="sec-t">{{ grp.title }}</div>
+          <div class="form-grid">
+            <div v-for="f in grp.fields" :key="f.key" class="field" :class="spanClass(f)">
+              <label>{{ f.label }}</label>
 
-          <label v-else-if="f.type === 'bool'" class="row" style="gap: 6px">
-            <input type="checkbox" v-model="form[f.key]" style="width: auto" /> 启用
-          </label>
+              <select v-if="f.type === 'select'" v-model="form[f.key]">
+                <option :value="undefined">— 请选择 —</option>
+                <option v-for="o in f.options || []" :key="o.value" :value="o.value">{{ o.label }}</option>
+              </select>
 
-          <textarea v-else-if="f.type === 'textarea'" v-model="form[f.key]" :placeholder="f.placeholder || ''"></textarea>
+              <label v-else-if="f.type === 'bool'" class="ck" style="height: 38px">
+                <input type="checkbox" v-model="form[f.key]" style="width: auto" /> 启用
+              </label>
 
-          <input v-else-if="f.type === 'number'" type="number" v-model.number="form[f.key]" :placeholder="f.placeholder || ''" />
+              <textarea v-else-if="f.type === 'textarea'" v-model="form[f.key]" :placeholder="f.placeholder || ''"></textarea>
 
-          <input v-else :type="f.type === 'password' ? 'password' : 'text'" v-model="form[f.key]" :placeholder="f.placeholder || ''" />
-        </div>
-        <div class="row" style="margin-top: 12px">
+              <input v-else-if="f.type === 'number'" type="number" v-model.number="form[f.key]" :placeholder="f.placeholder || ''" />
+
+              <input v-else :type="f.type === 'password' ? 'password' : 'text'" v-model="form[f.key]" :placeholder="f.placeholder || ''" />
+            </div>
+          </div>
+        </section>
+
+        <div class="row modal-actions">
           <div class="spacer"></div>
           <button class="btn ghost" @click="show = false">取消</button>
           <button class="btn" :disabled="saving" @click="save">{{ saving ? '保存中…' : '保存' }}</button>
@@ -77,11 +86,28 @@ export default {
   data() {
     return { rows: [], show: false, editing: false, form: {}, saving: false }
   },
+  computed: {
+    // 按字段的 section 分组(相邻同 section 归入同一区块;无 section 归入无标题区块)
+    groups() {
+      const out = []
+      for (const f of this.fields) {
+        const title = f.section || ''
+        const last = out[out.length - 1]
+        if (last && last.title === title) last.fields.push(f)
+        else out.push({ title, fields: [f] })
+      }
+      return out
+    },
+  },
   emits: ['flash', 'loaded'],
   async mounted() {
     await this.load()
   },
   methods: {
+    spanClass(f) {
+      if (f.full || f.type === 'textarea') return 'span-2'
+      return ''
+    },
     async load() {
       try {
         const r = await this.apiList()
