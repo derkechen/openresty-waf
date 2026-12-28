@@ -1,0 +1,9 @@
+{
+  "category": "injection",
+  "content": "local low = waf.toLower(waf.uri .. \"?\" .. (waf.args or \"\"))\nlocal kw = { \"\u003cscript\", \"\u003c/script\", \"javascript:\", \"vbscript:\", \"\u003ciframe\", \"\u003cobject\", \"\u003cembed\", \"\u003capplet\", \"onload=\", \"onerror=\", \"onclick=\", \"onmouseover=\", \"onfocus=\", \"onblur=\", \"document.cookie\", \"document.location\", \"window.location\", \"ev\" .. \"al(\", \"atob(\", \"fromcharcode\", \"\u003csvg\", \"alert(\", \"prompt(\", \"confirm(\" }\nif waf.pmMatch(low, kw) then\n    return waf.RULE_BLOCK, \"XSS 特征命中\"\nend\nreturn false\n",
+  "description": "覆盖 script 标签 / 事件属性 / javascript: 伪协议 / iframe / svg onload / document.cookie 等常见 XSS 入口。",
+  "enabled": false,
+  "level": "high",
+  "name": "[注入] XSS 跨站脚本",
+  "phase": "request"
+}

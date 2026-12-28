@@ -4,6 +4,7 @@ import (
 	"om/pkg/cron"
 	"om/pkg/db"
 	"om/pkg/util"
+	"om/pkg/waf"
 	"om/pkg/web"
 	"os/exec"
 	"time"
@@ -21,10 +22,23 @@ func InitTask() error {
 		return err
 	}
 
-	err = c.Add("certs", "0 0 * * *", logrotate)
+	err = c.Add("logrotate", "0 0 * * *", logrotate)
 	if err != nil {
 		return err
 	}
+
+	// 引擎侧拦截事件 tail 入库:频率高、耗时短,每分钟一次即可。
+	err = c.Add("waf_events", "* * * * *", ingestWafEvents)
+	if err != nil {
+		return err
+	}
+
+	// 保留窗口清理:每天凌晨 3 点一次性剪枝 90 天前的旧事件。
+	err = c.Add("waf_events_prune", "0 3 * * *", pruneWafEvents)
+	if err != nil {
+		return err
+	}
+
 	c.Start()
 	Task = c
 	return nil
@@ -63,5 +77,29 @@ func logrotate() {
 			return
 		}
 		log.Errorf("failed to logrotate nginx: %s", err.Error())
+	}
+}
+
+// ingestWafEvents 是 cron 入口:包装 pkg/waf.IngestEvents,吞掉常见信息日志,
+// 仅在真的有事件入库或出错时记 log,避免任务日志噪声。
+func ingestWafEvents() {
+	n, err := waf.IngestEvents()
+	if err != nil {
+		log.Errorf("ingest waf events: %s", err.Error())
+		return
+	}
+	if n > 0 {
+		log.Infof("ingest waf events: %d", n)
+	}
+}
+
+func pruneWafEvents() {
+	n, err := waf.PruneEvents(90 * 24 * time.Hour)
+	if err != nil {
+		log.Errorf("prune waf events: %s", err.Error())
+		return
+	}
+	if n > 0 {
+		log.Infof("prune waf events: %d rows", n)
 	}
 }

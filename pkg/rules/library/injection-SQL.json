@@ -1,0 +1,9 @@
+{
+  "category": "injection",
+  "content": "local low = waf.toLower(waf.uri .. \"?\" .. (waf.args or \"\"))\nlocal kw = { \"union select\", \"union all select\", \"information_schema\", \"sleep(\", \"benchmark(\", \"load_file(\", \"outfile\", \"dumpfile\", \"updatexml(\", \"extractvalue(\", \"exp(\", \"floor(rand\", \"having 1=1\", \"group by 1\", \"order by 1--\", \"' or '1'='1\", \"\\\" or \\\"1\\\"=\\\"1\", \"or 1=1\", \"and 1=1\", \"' --\", \"\\\" --\", \"/*union*/\" }\nif waf.pmMatch(low, kw) then\n    return waf.RULE_BLOCK, \"SQLi 特征命中\"\nend\nif low:find(\"select.-%s.-%sfrom\") or low:find(\"insert%s.-%sinto\") or low:find(\"update%s.+set%s\") or low:find(\"delete%s.-%sfrom\") then\n    return waf.RULE_BLOCK, \"SQL 语句结构命中\"\nend\nreturn false\n",
+  "description": "对 URI + QUERY 做关键词与 Lua 模式匹配,覆盖 union select / information_schema / sleep / benchmark / or 1=1 等常见 payload。上线前建议在测试站验证一次误报率。",
+  "enabled": false,
+  "level": "high",
+  "name": "[注入] SQL 注入特征",
+  "phase": "request"
+}

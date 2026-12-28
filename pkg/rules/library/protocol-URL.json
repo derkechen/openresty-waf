@@ -1,0 +1,9 @@
+{
+  "category": "protocol",
+  "content": "if #(waf.uri or \"\") \u003e 2000 then return waf.RULE_BLOCK, \"URI 超长\" end\nif #(waf.args or \"\") \u003e 4096 then return waf.RULE_BLOCK, \"QUERY 超长\" end\nreturn false\n",
+  "description": "URI 超过 2000 或 QUERY 超过 4096 通常视为可疑(API 大 payload 请自行调整或排除)。",
+  "enabled": false,
+  "level": "medium",
+  "name": "[协议] 超长 URL / 参数溢出",
+  "phase": "request"
+}

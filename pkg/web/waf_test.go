@@ -12,9 +12,21 @@ import (
 	"time"
 
 	"om/pkg/db"
+	"om/pkg/rules"
 
 	"github.com/labstack/echo/v4"
 )
+
+// embeddedRuleCount 返回 go:embed 内嵌规则库(不含外部目录)的规则条数。
+// 播种测试用它作为期望值,避免再依赖已删除的硬编码 presetRules()。
+func embeddedRuleCount(t *testing.T) int {
+	t.Helper()
+	lib, err := rules.Load("")
+	if err != nil {
+		t.Fatalf("load rule library: %v", err)
+	}
+	return len(lib)
+}
 
 // TestAddWafRuleFlow exercises add/update/delete of a WafRule against a real
 // SQLite DB and asserts the syncer actually renders the rule file. This is a
@@ -190,18 +202,18 @@ func TestSeedDefaultPolicyAndRules(t *testing.T) {
 	if len(pols) != 1 {
 		t.Fatalf("want 1 default policy, got %d", len(pols))
 	}
-	rules, err := (&db.WafRule{}).GetByPolicy(pols[0].ID)
+	dbRules, err := (&db.WafRule{}).GetByPolicy(pols[0].ID)
 	if err != nil {
 		t.Fatalf("list rules: %v", err)
 	}
-	want := len(presetRules())
-	if len(rules) != want {
-		t.Fatalf("want %d preset rules, got %d", want, len(rules))
+	want := embeddedRuleCount(t)
+	if len(dbRules) != want {
+		t.Fatalf("want %d preset rules, got %d", want, len(dbRules))
 	}
 	if want < 20 {
-		t.Fatalf("preset library shrank to %d; expected at least 20 common WAF rules", want)
+		t.Fatalf("rule library shrank to %d; expected at least 20 common WAF rules", want)
 	}
-	for _, r := range rules {
+	for _, r := range dbRules {
 		if r.Enabled {
 			t.Errorf("preset rule %q should be disabled", r.Name)
 		}
@@ -258,7 +270,7 @@ func TestPresetRulesRenderClean(t *testing.T) {
 
 	// 全部预置规则启用后,应在 om_waf/rules/ 下产出同数目的 custom-*.lua,
 	// 且每条都包含 __om_domains 域限定 guard。
-	want := len(presetRules())
+	want := embeddedRuleCount(t)
 	files, _ := filepath.Glob(filepath.Join(node.ConfigDir, "om_waf", "rules", "custom-*.lua"))
 	if len(files) != want {
 		t.Fatalf("want %d custom rule files, got %d", want, len(files))

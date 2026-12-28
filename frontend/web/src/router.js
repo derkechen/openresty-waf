@@ -19,6 +19,7 @@ const routes = [
       { path: 'waf/policies', name: 'waf-policies', component: () => import('./views/waf/Policies.vue') },
       { path: 'waf/rules', name: 'waf-rules', component: () => import('./views/waf/Rules.vue') },
       { path: 'waf/bindings', name: 'waf-bindings', component: () => import('./views/waf/Bindings.vue') },
+      { path: 'security-posture', name: 'security-posture', component: () => import('./views/SecurityPosture.vue') },
     ],
   },
   { path: '/:pathMatch(.*)*', redirect: '/' },

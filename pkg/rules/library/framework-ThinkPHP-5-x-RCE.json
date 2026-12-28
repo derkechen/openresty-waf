@@ -1,0 +1,9 @@
+{
+  "category": "framework",
+  "content": "local low = waf.toLower((waf.uri or \"\") .. \"?\" .. (waf.args or \"\"))\nlocal kw = { \"invokefunction\", \"__construct\", \"call_user_func_array\", \"think\\\\\\\\app\\\\\\\\request\", \"think\\\\\\\\container\", \"index/\\\\\\\\think\", \"?s=captcha\", \"method=\\\\think\", \"filter[]=system\", \"filter[]=call_user_func\" }\nif waf.pmMatch(low, kw) then\n    return waf.RULE_BLOCK, \"ThinkPHP RCE 特征\"\nend\nreturn false\n",
+  "description": "拦截 ThinkPHP 5.0/5.1 已知 RCE 路径(invokefunction / filter[] / __construct / method 参数包含类名调用)。",
+  "enabled": false,
+  "level": "high",
+  "name": "[框架] ThinkPHP 5.x RCE",
+  "phase": "request"
+}

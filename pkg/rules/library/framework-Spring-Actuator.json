@@ -1,0 +1,9 @@
+{
+  "category": "framework",
+  "content": "local low = waf.toLower(waf.uri)\nlocal kw = { \"/actuator\", \"/jolokia\", \"/env\", \"/heapdump\", \"/logfile\", \"/mappings\", \"/beans\", \"/configprops\", \"/flyway\", \"/liquibase\", \"/shutdown\", \"/httptrace\", \"/auditevents\" }\nif waf.pmMatch(low, kw) then\n    return waf.RULE_BLOCK, \"Spring 端点访问\"\nend\nreturn false\n",
+  "description": "拦截 /actuator、/env、/heapdump、/jolokia、/logfile 等 Spring Boot Actuator 端点。生产环境应关闭或加认证。",
+  "enabled": false,
+  "level": "high",
+  "name": "[框架] Spring Actuator 未授权",
+  "phase": "request"
+}

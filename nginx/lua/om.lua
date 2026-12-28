@@ -26,6 +26,19 @@ function _M.set_config(new_config)
     config = new_config
 end
 
+-- ip_info 为 WAF 事件日志提供一个安全的 geoip 查询入口,
+-- 避免把 geo_ip 向上暴露为全局。mmdb 未加载时返回空。
+function _M.ip_info(ip)
+    if not geo_ip or not ip or ip == "" then
+        return "", ""
+    end
+    local ok, iso, country = pcall(util.ip2loc, geo_ip, ip, "zh-CN")
+    if not ok then
+        return "", ""
+    end
+    return iso or "", country or ""
+end
+
 function _M.init_worker()
     init_mmdb()
 end
@@ -35,7 +48,9 @@ function _M.stats()
     local t = ngx_var.arg_t
 
     if t and t == "s" then
-        local keys = db:get_keys()
+        -- 传入 0 代表不限个数;默认 LuaJIT 实现会回返前 1024 个 key,面对
+        -- 小时/分钟/地域/uniq 多类键时会遗漏。小量部署下 OK,大流量时建议提高 shdict 容量。
+        local keys = db:get_keys(0)
         local req = {}
         local geo = {}
         for _, key in ipairs(keys) do
@@ -45,7 +60,14 @@ function _M.stats()
                 geo[str_sub(key, 5)] = db:get(key)
             end
         end
-        local data = cjson.encode({ req = req, geo = geo })
+        local day = ngx.today():gsub("%-", "")
+        local reqm = {}
+        for _, key in ipairs(keys) do
+            if str_find(key, "reqm:", 1, true) == 1 then
+                reqm[str_sub(key, 6)] = db:get(key)
+            end
+        end
+        local data = cjson.encode({ req = req, reqm = reqm, geo = geo, uniq = db:get("uq:" .. day) or 0 })
         echo(data)
     else
         local c = db:get("req")
@@ -66,6 +88,18 @@ function _M.log()
         ngx_log(ngx_err, str_format("could not match localtime: %s", err))
     end
     db:incr("req:" .. m[1], 1, 0, 43200)
+
+    -- 分钟粒度请求计数,给态势页 timeseries 用。日+时+分为键,1 天多 TTL。
+    local minute = ngx.utctime():sub(1, 16)  -- "YYYY-MM-DD HH:MM"
+    db:incr("reqm:" .. minute, 1, 0, 90000)
+
+    -- 当日独立访客计数：以“日+IP”为键的 setnx 成功时才 incr,保证一个 IP 一天只计一次。
+    -- 24h 的 TTL 够自然日滑动;计数键本身给 48h,避免跨天读不到。仅供 dashboard 使用。
+    local day = ngx.today():gsub("%-", "")
+    local added = db:add("uq:" .. day .. ":" .. ngx_var.remote_addr, 1, 86400)
+    if added then
+        db:incr("uq:" .. day, 1, 0, 172800)
+    end
 
     local iso_code = util.ip2loc(geo_ip, ngx_var.remote_addr)
     if iso_code and iso_code ~= "" then

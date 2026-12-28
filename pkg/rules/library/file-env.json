@@ -1,0 +1,9 @@
+{
+  "category": "file",
+  "content": "local low = waf.toLower(waf.uri)\nlocal kw = { \".env\", \".ini\", \"web.config\", \"wp-config.php\", \"config.inc.php\", \"configuration.ini\", \"database.yml\", \"config.json\", \"settings.php\", \".htaccess\", \".htpasswd\" }\nif waf.pmMatch(low, kw) then\n    return waf.RULE_BLOCK, \"配置文件访问\"\nend\nreturn false\n",
+  "description": "阻断 .env、.ini、web.config、wp-config.php、config.yml 等常见配置文件被下载。",
+  "enabled": false,
+  "level": "high",
+  "name": "[敏感文件] .env / 配置文件泄漏",
+  "phase": "request"
+}

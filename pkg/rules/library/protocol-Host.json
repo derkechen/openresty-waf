@@ -1,0 +1,9 @@
+{
+  "category": "protocol",
+  "content": "local host = waf.host or \"\"\nif host == \"\" then return false end\nlocal bad = { \" \", \"\\r\", \"\\n\", \"@\", \"\u003c\", \"\u003e\", \"/\", \"\\\\\", \"\\\"\", \"'\" }\nif waf.pmMatch(host, bad) then\n    return waf.RULE_BLOCK, \"Host 头异常字符\"\nend\nreturn false\n",
+  "description": "Host 头中出现空格、CRLF、@、\u003c、\u003e、/ 等非域名字符视为 Host 头注入尝试。",
+  "enabled": false,
+  "level": "medium",
+  "name": "[协议] Host 头攻击检测",
+  "phase": "request"
+}

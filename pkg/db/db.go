@@ -41,7 +41,7 @@ func InitDB(driver, dsn string) error {
 	db.SetConnMaxIdleTime(5 * time.Minute)
 
 	err = Db.AutoMigrate(&User{}, &Site{}, &Cert{}, &Upstream{},
-		&WafNode{}, &WafPolicy{}, &WafSiteBinding{}, &WafRule{}, &WafSyncState{})
+		&WafNode{}, &WafPolicy{}, &WafSiteBinding{}, &WafRule{}, &WafSyncState{}, &WafEvent{})
 	if err != nil {
 		return err
 	}

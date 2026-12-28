@@ -1,0 +1,9 @@
+{
+  "category": "uuwaf",
+  "content": "local threshold   = 60\nlocal banDuration = 1440 * 60\nlocal sh = waf.ipCache\nlocal ip = waf.ip\nlocal blockKey = \"blocked-\" .. ip\nlocal c, f = sh:get(blockKey)\nif c and f == 2 then return waf.block(true) end\nlocal recent = waf.ipBlock:get(ip) or 0\nif recent \u003e threshold then\n    sh:set(blockKey, 1, banDuration, 2)\n    return waf.RULE_BLOCK, \"IP 频繁触发拦截,已拉黑\"\nend\nreturn false\n",
+  "description": "third_party/frequent-block-detection:1 小时内被拦截超阈值即延长封禁。依赖 waf.lua ipBlock 累计。",
+  "enabled": false,
+  "level": "high",
+  "name": "[uuWAF] 高频攻击拉黑",
+  "phase": "request"
+}

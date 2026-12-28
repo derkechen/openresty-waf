@@ -1,0 +1,9 @@
+{
+  "category": "scanner",
+  "content": "local ua = (waf.getVar and waf.getVar(\"http_user_agent\")) or \"\"\nif #ua \u003c= 3 then\n    return waf.RULE_BLOCK, \"空/异常短 UA\"\nend\nreturn false\n",
+  "description": "空 UA 与长度 ≤ 3 的 UA 高度疑似脚本探测。若站点确有 API 客户端调用请慎用或加白名单。",
+  "enabled": false,
+  "level": "medium",
+  "name": "[扫描器] 空 UA / 异常短 UA",
+  "phase": "request"
+}

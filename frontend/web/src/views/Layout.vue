@@ -8,6 +8,7 @@
       <nav class="nav">
         <div class="nav-group">概览</div>
         <router-link to="/">仪表盘</router-link>
+        <router-link to="/security-posture">安全态势</router-link>
 
         <div class="nav-group">站点管理</div>
         <router-link to="/sites">站点</router-link>
@@ -48,6 +49,7 @@ import { auth } from '../api'
 
 const titles = {
   dashboard: '仪表盘',
+  'security-posture': '安全态势大盘',
   sites: '站点管理',
   upstreams: '上游管理',
   certs: 'SSL 证书 / DNS 校验',

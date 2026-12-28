@@ -1,0 +1,9 @@
+{
+  "category": "framework",
+  "content": "local sources = { (waf.uri or \"\") .. \"?\" .. (waf.args or \"\"), (waf.getVar and waf.getVar(\"http_user_agent\")) or \"\", (waf.getVar and waf.getVar(\"http_referer\")) or \"\", (waf.getVar and waf.getVar(\"http_cookie\")) or \"\", (waf.getVar and waf.getVar(\"http_x_forwarded_for\")) or \"\" }\nlocal kw = { \"${jndi:\", \"${lower:\", \"${upper:\", \"${env:\", \"${sys:\", \"${date:\", \"${java:\", \"${script:\", \"${dn:\", \"${::\" }\nfor _, s in ipairs(sources) do\n    if s ~= \"\" and waf.pmMatch(waf.toLower(s), kw) then\n        return waf.RULE_BLOCK, \"JNDI 注入特征\"\n    end\nend\nreturn false\n",
+  "description": "针对 CVE-2021-44228 及变种,拦截 ${jndi:} 表达式出现在 URI/QUERY/Header 里。",
+  "enabled": false,
+  "level": "high",
+  "name": "[框架] Log4j JNDI 注入",
+  "phase": "request"
+}

@@ -1,0 +1,9 @@
+{
+  "category": "webshell",
+  "content": "local low = waf.toLower(waf.uri)\nlocal names = { \"c99.php\", \"r57.php\", \"webshell.php\", \"shell.php\", \"hack.php\", \"spy.php\", \"cmd.php\", \"eval.php\", \"wso.php\", \"malice.php\", \"k3r0lun3.php\", \"aladdin.php\", \"tunnel.php\", \"mysql.php\", \"mysql_admin.php\", \"myadmin.php\", \"1.php\", \"2.php\", \"0.php\", \"90sec.php\", \"h4ck.php\", \"l3m00.php\" }\nif waf.pmMatch(low, names) then\n    return waf.RULE_BLOCK, \"常见 Webshell 命名\"\nend\nreturn false\n",
+  "description": "阻断 c99.php / r57.php / webshell.php / 1.php / 2.php / xm.php 等常见一句话木马命名。",
+  "enabled": false,
+  "level": "high",
+  "name": "[Webshell] 常见木马文件名",
+  "phase": "request"
+}

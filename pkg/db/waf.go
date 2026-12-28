@@ -142,12 +142,15 @@ func (t *WafSiteBinding) DeleteAll(ids []uint) error {
 }
 
 // WafRule 是用户自定义 Lua 规则(受控 DSL),渲染进 uuWAF 可读的规则文件。
+// Category 由规则库(pkg/rules/library/*.json)带过来,给态势页做维度聚合用;
+// 用户在前端手动新建规则时可以留空,后端会按 unknown 处理。
 type WafRule struct {
 	Model
 	PolicyId    uint   `json:"policy_id"`
 	Name        string `gorm:"type:varchar(64)" json:"name"`
 	Stage       string `gorm:"type:varchar(32)" json:"stage"`
 	ThreatLevel string `gorm:"type:varchar(16)" json:"threat_level"`
+	Category    string `gorm:"type:varchar(32);index" json:"category"`
 	Content     string `json:"content"`
 	Enabled     bool   `json:"enabled"`
 }
@@ -190,6 +193,44 @@ func (t *WafRule) Update() error {
 
 func (t *WafRule) DeleteAll(ids []uint) error {
 	return Db.Delete(t, "id IN ?", ids).Error
+}
+
+// WafEvent 记录一次引擎侧的拦截事件,由 nginx/lua/waf.lua 落到
+// <nginx>/logs/waf_events.log,再由 pkg/waf.IngestEvents 定时 tail 入库。
+// 只做只读聚合(态势页),业务代码不写。
+type WafEvent struct {
+	Model
+	Ts       time.Time `gorm:"index:idx_waf_event_ts" json:"ts"`
+	Ip       string    `gorm:"type:varchar(64);index:idx_waf_event_ip" json:"ip"`
+	Country  string    `gorm:"type:varchar(64)" json:"country"`
+	Iso      string    `gorm:"type:varchar(8)" json:"iso"`
+	Host     string    `gorm:"type:varchar(255);index:idx_waf_event_host" json:"host"`
+	Uri      string    `gorm:"type:varchar(1024)" json:"uri"`
+	Method   string    `gorm:"type:varchar(8)" json:"method"`
+	Rule     string    `gorm:"type:varchar(128)" json:"rule"`
+	Category string    `gorm:"type:varchar(32);index:idx_waf_event_category" json:"category"`
+	Level    string    `gorm:"type:varchar(16)" json:"level"`
+	Action   string    `gorm:"type:varchar(16)" json:"action"`
+	Detail   string    `gorm:"type:varchar(512)" json:"detail"`
+	// SourceKey 记录引擎写入的原始规则文件标识(custom-<pol>-<rule>.lua / cc-<site>.lua),
+	// 反查失败时留此字段用于问题定位与前端展示回退。
+	SourceKey string `gorm:"type:varchar(128)" json:"source_key"`
+}
+
+func (t *WafEvent) Insert() error {
+	return Db.Create(t).Error
+}
+
+func (t *WafEvent) BulkInsert(list []WafEvent) error {
+	if len(list) == 0 {
+		return nil
+	}
+	return Db.CreateInBatches(&list, 200).Error
+}
+
+func (t *WafEvent) DeleteOlderThan(cut time.Time) (int64, error) {
+	res := Db.Where("ts < ?", cut).Delete(&WafEvent{})
+	return res.RowsAffected, res.Error
 }
 
 // WafSyncState 记录每个节点最近一次下发的指纹与结果,支撑幂等与漂移检测。

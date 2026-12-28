@@ -1,0 +1,9 @@
+{
+  "category": "file",
+  "content": "local low = waf.toLower(waf.uri)\nlocal kw = { \"/.git/\", \"/.svn/\", \"/.hg/\", \"/.bzr/\", \"/.ssh/\", \"/.aws/\", \"/.env.bak\", \"gitignore\", \".git-credentials\" }\nif waf.pmMatch(low, kw) then\n    return waf.RULE_BLOCK, \"版本库/敏感目录访问\"\nend\nreturn false\n",
+  "description": "阻断 /.git/HEAD、/.git/config、/.svn/entries 等版本库元数据被在线读取。",
+  "enabled": false,
+  "level": "high",
+  "name": "[敏感文件] .git/.svn 版本泄漏",
+  "phase": "request"
+}

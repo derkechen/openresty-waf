@@ -1,0 +1,9 @@
+{
+  "category": "access",
+  "content": "-- 本引擎当前 access 阶段只区分 return RULE_BLOCK 与放行,\n-- 该规则示例保留,若要真正的 allow 短路可在 waf.lua 里扩展 RULE_ALLOW。\nlocal ua = waf.toLower((waf.getVar and waf.getVar(\"http_user_agent\")) or \"\")\nlocal seo = { \"googlebot\", \"bingbot\", \"baiduspider\", \"yandexbot\", \"sogou\", \"360spider\", \"bytespider\" }\nif waf.pmMatch(ua, seo) then\n    return false  -- 明确放行\nend\nreturn false\n",
+  "description": "对命中其它规则的 IP,若是主流搜索引擎 UA 则直接放行(放在其它拦截规则之后使用效果有限,更建议改造为 return waf.RULE_ALLOW 时再启用)。",
+  "enabled": false,
+  "level": "low",
+  "name": "[访问控制] 搜索引擎 UA 白名单",
+  "phase": "request"
+}

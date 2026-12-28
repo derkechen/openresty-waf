@@ -1,0 +1,9 @@
+{
+  "category": "access",
+  "content": "-- 请自行修改下面的白名单 IP 或前缀\nlocal allowed_prefix = { \"127.\", \"10.\", \"192.168.\" }\nlocal admin_paths = { \"/admin\", \"/manage\", \"/console\", \"/backend\", \"/system\", \"/manager\", \"/dashboard\" }\nlocal low = waf.toLower(waf.uri)\nlocal need = false\nfor _, p in ipairs(admin_paths) do\n    if waf.startWith(low, p) then need = true break end\nend\nif not need then return false end\nfor _, pre in ipairs(allowed_prefix) do\n    if waf.startWith(waf.ip, pre) then return false end\nend\nreturn waf.RULE_BLOCK, \"非白名单 IP 访问后台:\" .. waf.ip\n",
+  "description": "为 /admin /manage /console 等路径只允许内网/办公网访问。请把 ALLOWED_CIDR 修改为你的实际白名单(此处仅示例 127.0.0.1/8)。",
+  "enabled": false,
+  "level": "medium",
+  "name": "[访问控制] 后台路径 IP 白名单",
+  "phase": "request"
+}

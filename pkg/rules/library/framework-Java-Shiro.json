@@ -1,0 +1,9 @@
+{
+  "category": "framework",
+  "content": "local low = waf.toLower((waf.uri or \"\") .. \"?\" .. (waf.args or \"\"))\nlocal kw = { \"commons-collections\", \"commons.collections\", \"java.lang.runtime\", \"javax.management\", \"urlclassloader\", \"ysoexp\", \"JRomeExport\", \"cb-1a4c\" }\nif waf.pmMatch(low, kw) then\n    return waf.RULE_BLOCK, \"Java 反序列化特征\"\nend\nlocal ck = (waf.getVar and waf.getVar(\"http_cookie\")) or \"\"\nif ck:lower():find(\"rememberme=\") and #ck \u003e 512 then\n    return waf.RULE_BLOCK, \"Shiro rememberMe 异常长度\"\nend\nreturn false\n",
+  "description": "拦截 Java 序列化魔术头(ac ed 00 05)、CommonsCollections 链、Shiro rememberMe 长度异常。",
+  "enabled": false,
+  "level": "high",
+  "name": "[框架] Java 反序列化 / Shiro",
+  "phase": "request"
+}

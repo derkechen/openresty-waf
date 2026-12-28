@@ -94,4 +94,10 @@ export const api = {
 
   wafSync: (nodeId = 0) => req('POST', '/api/v1/admin/waf/sync', { node_id: nodeId }),
   wafStatus: () => req('GET', '/api/v1/admin/waf/status'),
+
+  // ---- 安全态势页 ----
+  postureSummary: (range = '24h') => req('GET', '/api/v1/admin/dashboard/summary?range=' + encodeURIComponent(range)),
+  postureTimeseries: (range = '24h') => req('GET', '/api/v1/admin/dashboard/timeseries?range=' + encodeURIComponent(range)),
+  postureTop: (range = '24h', limit = 10) => req('GET', `/api/v1/admin/dashboard/top?range=${encodeURIComponent(range)}&limit=${limit}`),
+  postureLive: () => req('GET', '/api/v1/admin/dashboard/live'),
 }

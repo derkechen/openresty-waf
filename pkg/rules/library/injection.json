@@ -1,0 +1,9 @@
+{
+  "category": "injection",
+  "content": "local low = waf.toLower((waf.uri or \"\") .. \"?\" .. (waf.args or \"\"))\nlocal kw = { \"${jndi:\", \"${runtime\", \"class.forName\", \"getruntime().exec\", \"#context=\", \"ognl.context\", \"freemarker.template\", \"@{#_\", \"${bean\", \"spelexpression\", \"#_member_access\", \"template.free_marker\", \"${t(java\" }\nif waf.pmMatch(low, kw) then\n    return waf.RULE_BLOCK, \"表达式/模板注入命中\"\nend\nreturn false\n",
+  "description": "覆盖 JSPEL / SpEL / OGNL / FreeMarker / Velocity 常见表达式注入前缀。",
+  "enabled": false,
+  "level": "high",
+  "name": "[注入] 表达式 / 模板注入",
+  "phase": "request"
+}

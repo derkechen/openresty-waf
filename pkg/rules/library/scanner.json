@@ -1,0 +1,9 @@
+{
+  "category": "scanner",
+  "content": "-- 目标目录名列表(常见后台/敏感目录)\nlocal probes = { \"/admin\", \"/login\", \"/wp-admin\", \"/administrator\", \"/phpmyadmin\", \"/mysql\", \"/pma\", \"/backup\", \"/.env\", \"/.git\", \"/config\", \"/console\", \"/manager\", \"/.svn\", \"/cgi-bin\", \"/shell\", \"/cmd\", \"/setup\", \"/debug\", \"/trace\" }\nlocal low = waf.toLower(waf.uri)\nlocal hit = false\nfor _, p in ipairs(probes) do\n    if waf.startWith(low, p) then hit = true break end\nend\nif not hit then return false end\nlocal sh = waf.ipCache\nlocal key = \"probe:\" .. waf.ip\nlocal c, f = sh:get(key)\nif not c then sh:set(key, 1, 60, 1) return false end\nif f == 2 then return waf.block(true) end\nsh:incr(key, 1)\nif c + 1 \u003e= 20 then\n    sh:set(key, c + 1, 3600, 2)\n    return waf.RULE_BLOCK, \"1 分钟探测 20+ 敏感目录\"\nend\nreturn false\n",
+  "description": "同一 IP 短时间访问大量 404/403 路径视为目录枚举。命中依赖 [uuWAF] 高频错误规则打开 ipBlock 计数。",
+  "enabled": false,
+  "level": "medium",
+  "name": "[扫描器] 目录枚举探测",
+  "phase": "request"
+}

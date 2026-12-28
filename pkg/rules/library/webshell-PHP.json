@@ -1,0 +1,9 @@
+{
+  "category": "webshell",
+  "content": "local low = waf.toLower(waf.uri)\nlocal dirs = { \"/upload\", \"/uploads\", \"/attachments\", \"/uploadfiles\", \"/data/upload\", \"/static/upload\", \"/userfiles\", \"/files/upload\", \"/images/upload\", \"/avatar\" }\nlocal inDir = false\nfor _, d in ipairs(dirs) do\n    if waf.startWith(low, d) then inDir = true break end\nend\nif not inDir then return false end\nif low:match(\"%.php%d?$\") or low:match(\"%.phtml$\") or low:match(\"%.php5$\") or low:match(\"%.phar$\") or low:match(\"%.asp\") or low:match(\"%.jsp\") then\n    return waf.RULE_BLOCK, \"上传目录脚本执行\"\nend\nreturn false\n",
+  "description": "阻断 /uploads|/upload|/attachments|/data|/static 等本应存放静态资源的目录里的 PHP 执行。",
+  "enabled": false,
+  "level": "high",
+  "name": "[Webshell] 上传目录解析 PHP",
+  "phase": "request"
+}

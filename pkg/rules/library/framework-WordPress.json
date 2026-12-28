@@ -1,0 +1,9 @@
+{
+  "category": "framework",
+  "content": "local low = waf.toLower(waf.uri)\nlocal kw = { \"xmlrpc.php\", \"readme.html\", \"license.txt\", \"wp-includes/js/tinymce/plugins/wplink\", \"wp-cron.php\" }\nif waf.pmMatch(low, kw) then\n    return waf.RULE_BLOCK, \"WordPress 敏感入口\"\nend\nif waf.startWith(low, \"/wp-login.php\") then\n    local sh = waf.ipCache\n    local key = \"wp-login:\" .. waf.ip\n    local c, f = sh:get(key)\n    if not c then sh:set(key, 1, 60, 1) return false end\n    if f == 2 then return waf.block(true) end\n    sh:incr(key, 1)\n    if c + 1 \u003e= 15 then\n        sh:set(key, c + 1, 900, 2)\n        return waf.RULE_BLOCK, \"wp-login 爆破\"\n    end\nend\nreturn false\n",
+  "description": "拦截 xmlrpc.php(易被爆破/DDoS)、wp-login.php 频繁访问、readme.html、license.txt 指纹文件。",
+  "enabled": false,
+  "level": "medium",
+  "name": "[框架] WordPress 敏感入口",
+  "phase": "request"
+}

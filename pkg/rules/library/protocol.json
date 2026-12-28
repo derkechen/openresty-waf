@@ -1,0 +1,9 @@
+{
+  "category": "protocol",
+  "content": "local get = waf.getVar or function() return \"\" end\nlocal sources = { get(\"http_referer\") or \"\", get(\"http_cookie\") or \"\", get(\"http_x_forwarded_for\") or \"\", get(\"http_x_real_ip\") or \"\" }\nlocal kw = { \"\u003cscript\", \"union select\", \"javascript:\", \"' or 1=1\", \"../\", \"etc/passwd\", \"document.cookie\", \"onerror=\" }\nfor _, s in ipairs(sources) do\n    if s ~= \"\" and waf.pmMatch(waf.toLower(s), kw) then\n        return waf.RULE_BLOCK, \"请求头注入特征\"\n    end\nend\nreturn false\n",
+  "description": "扫描 Referer / Cookie / X-Forwarded-For / X-Real-IP 头里被塞入的 SQLi/XSS 特征,防止日志注入或后端拼 SQL 时踩坑。",
+  "enabled": false,
+  "level": "high",
+  "name": "[协议] 请求头含注入特征",
+  "phase": "request"
+}

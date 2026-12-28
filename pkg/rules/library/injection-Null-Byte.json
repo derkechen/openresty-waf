@@ -1,0 +1,9 @@
+{
+  "category": "injection",
+  "content": "local raw = (waf.uri or \"\") .. \"?\" .. (waf.args or \"\")\nif raw:find(\"%%00\") or raw:find(\"%%25\") or raw:find(\"+AD4\") or raw:find(\"+ADw\") then\n    return waf.RULE_BLOCK, \"可疑编码绕过\"\nend\nreturn false\n",
+  "description": "覆盖 %00 空字节、双重 URL 编码(%25xx)、UTF-7(+AD4)、UTF-16 编码等绕过技巧。",
+  "enabled": false,
+  "level": "medium",
+  "name": "[注入] Null Byte / 编码绕过",
+  "phase": "request"
+}

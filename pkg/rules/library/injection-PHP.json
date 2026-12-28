@@ -1,0 +1,9 @@
+{
+  "category": "injection",
+  "content": "local low = waf.toLower((waf.uri or \"\") .. \"?\" .. (waf.args or \"\"))\nlocal kw = { \"php://input\", \"php://filter\", \"php://memory\", \"php://temp\", \"data://\", \"expect://\", \"zip://\", \"phar://\", \"glob://\", \"compress.zlib://\", \"ftp://\", \"ssh2://\", \"file://php\" }\nif waf.pmMatch(low, kw) then\n    return waf.RULE_BLOCK, \"PHP 伪协议命中\"\nend\nreturn false\n",
+  "description": "覆盖 php://input、php://filter、data://、expect://、zip://、phar://、glob:// 等 PHP 流封装伪协议。",
+  "enabled": false,
+  "level": "high",
+  "name": "[注入] PHP 伪协议 / 代码执行",
+  "phase": "request"
+}

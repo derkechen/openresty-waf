@@ -1,0 +1,9 @@
+{
+  "category": "injection",
+  "content": "local low = waf.toLower(waf.uri .. \"?\" .. (waf.args or \"\"))\nlocal cmds = { \"/etc/passwd\", \"/etc/shadow\", \"/etc/hosts\", \"cmd.exe\", \"powershell\", \"wget http\", \"curl http\", \"nc -e\", \"bash -i\", \"sh -i\", \"python -c\", \"perl -e\", \"ruby -e\", \"php -r\", \"|ls\", \";ls\", \"$(whoami)\", \";cat\", \"|cat\", \";id\", \";uname\", \";wget\", \";curl\", \"|| calc\", \"\u0026 calc\" }\nif waf.pmMatch(low, cmds) then\n    return waf.RULE_BLOCK, \"命令执行特征命中\"\nend\nreturn false\n",
+  "description": "覆盖 bash / sh / cmd / powershell 常见命令拼接(; | $() 与反引号)与高危系统命令。",
+  "enabled": false,
+  "level": "high",
+  "name": "[注入] 命令执行 / RCE",
+  "phase": "request"
+}

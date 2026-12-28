@@ -1,0 +1,9 @@
+{
+  "category": "file",
+  "content": "local low = waf.toLower(waf.uri)\nlocal exts = { \".sql\", \".sqlite\", \".sqlite3\", \".db\", \".mdb\", \".bak\", \".dump\", \".orig\", \".swp\", \".swo\", \"~\", \".old\", \".1\", \".tar.gz\", \".tgz\", \".zip.bak\", \"backup.zip\", \"backup.tar.gz\", \"wwwroot.zip\", \"www.zip\", \"web.zip\", \"database.zip\", \"site.zip\" }\nif waf.pmMatch(low, exts) then\n    return waf.RULE_BLOCK, \"备份/数据库文件访问\"\nend\nreturn false\n",
+  "description": "阻断 .sql/.sqlite/.mdb/.bak/.dump/.tar.gz 等备份/数据库文件被直接下载。",
+  "enabled": false,
+  "level": "high",
+  "name": "[敏感文件] 数据库/备份下载",
+  "phase": "request"
+}

@@ -1,0 +1,9 @@
+{
+  "category": "file",
+  "content": "local low = waf.toLower(waf.uri)\nlocal exts = { \".sh\", \".py\", \".pl\", \".rb\", \".phps\", \".php~\", \".inc\", \".module\", \".install\", \".lock\" }\nfor _, e in ipairs(exts) do\n    if waf.endWith(low, e) then\n        return waf.RULE_BLOCK, \"脚本源码访问:\" .. e\n    end\nend\nreturn false\n",
+  "description": "阻断 .sh / .py / .pl / .rb / .phps 等源码/脚本被公开解析(通常应 403)。",
+  "enabled": false,
+  "level": "medium",
+  "name": "[敏感文件] 可执行脚本被访问",
+  "phase": "request"
+}

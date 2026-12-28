@@ -1,0 +1,9 @@
+{
+  "category": "injection",
+  "content": "local raw = (waf.uri or \"\") .. \"?\" .. (waf.args or \"\")\nlocal low = waf.toLower(raw)\nlocal kw = { \"../\", \"..\\\\\", \"..%2f\", \"..%5c\", \"%2e%2e\", \"%252e%252e\", \"/proc/self\", \"/etc/passwd\", \"boot.ini\", \"win.ini\", \"system32\", \"/etc/issue\", \"/etc/shadow\", \"file:///etc/\", \"file:///c:\" }\nif waf.pmMatch(low, kw) then\n    return waf.RULE_BLOCK, \"路径穿越/LFI 特征命中\"\nend\nreturn false\n",
+  "description": "覆盖 ../、..\\、..%2f、%2e%2e、/proc/self、boot.ini 等目录穿越与本地文件包含。",
+  "enabled": false,
+  "level": "high",
+  "name": "[注入] 路径穿越 / LFI",
+  "phase": "request"
+}

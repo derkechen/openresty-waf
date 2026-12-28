@@ -1,0 +1,9 @@
+{
+  "category": "scanner",
+  "content": "local ua = waf.toLower((waf.getVar and waf.getVar(\"http_user_agent\")) or \"\")\nif ua == \"\" then return false end\nlocal bots = { \"sqlmap\", \"nikto\", \"acunetix\", \"nessus\", \"openvas\", \"appscan\", \"nuclei\", \"masscan\", \"zgrab\", \"dirsearch\", \"wpscan\", \"joomscan\", \"webshag\", \"w3af\", \"arachni\", \"skipfish\", \"havij\", \"chai\", \"webcracker\", \"nsauditor\", \"sessionkiller\", \"webinspect\", \"wikto\", \"gobuster\", \"wfuzz\", \"ffuf\", \"xray\", \"crawler\", \"getright\", \"webcopy\", \"webzip\", \"teleport\", \"offline explorer\", \"sitesucker\" }\nif waf.pmMatch(ua, bots) then\n    return waf.RULE_BLOCK, \"扫描器 UA:\" .. ua\nend\nreturn false\n",
+  "description": "覆盖 sqlmap / nikto / acunetix / nuclei / masscan / zgrab / dirsearch / wpscan / openvas / appscan / webshag 等常见扫描器与攻击工具的 UA 关键字。",
+  "enabled": false,
+  "level": "high",
+  "name": "[扫描器] 攻击工具 UA 黑名单",
+  "phase": "request"
+}

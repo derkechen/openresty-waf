@@ -1,0 +1,9 @@
+{
+  "category": "protocol",
+  "content": "local allow = { GET = true, HEAD = true, POST = true }\nif not allow[waf.method] then\n    return waf.RULE_BLOCK, \"禁止的方法:\" .. waf.method\nend\nreturn false\n",
+  "description": "只放行 GET / HEAD / POST,拒绝 TRACE / TRACK / DEBUG / PATCH / CONNECT 等非常规方法。API 站点若使用 PUT/DELETE/OPTIONS 请自行调整白名单。",
+  "enabled": false,
+  "level": "medium",
+  "name": "[协议] HTTP 方法白名单",
+  "phase": "request"
+}

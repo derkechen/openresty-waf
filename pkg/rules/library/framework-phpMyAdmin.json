@@ -1,0 +1,9 @@
+{
+  "category": "framework",
+  "content": "local low = waf.toLower(waf.uri)\nlocal kw = { \"/phpmyadmin\", \"/pma\", \"/myadmin\", \"/mysql\", \"/sqlmanager\", \"/adminer\", \"/dbadmin\", \"/phpPgAdmin\", \"/sqlite_\" }\nif waf.pmMatch(low, kw) then\n    return waf.RULE_BLOCK, \"数据库管理后台暴露\"\nend\nreturn false\n",
+  "description": "拦截 phpMyAdmin / Adminer / SQLBench 等数据库管理工具的路径暴露,防被爆破与 CVE 利用。",
+  "enabled": false,
+  "level": "high",
+  "name": "[框架] phpMyAdmin / 数据库后台",
+  "phase": "request"
+}

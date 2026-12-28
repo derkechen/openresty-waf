@@ -147,5 +147,11 @@ func New(jwtKey string) *echo.Echo {
 	ag.POST("/waf/sync", syncWaf)
 	ag.GET("/waf/status", getWafStatus)
 
+	// 安全态势页只读接口(仅管理员 JWT 可达)。
+	ag.GET("/dashboard/summary", dashboardSummary)
+	ag.GET("/dashboard/timeseries", dashboardTimeseries)
+	ag.GET("/dashboard/top", dashboardTop)
+	ag.GET("/dashboard/live", dashboardLive)
+
 	return e
 }
