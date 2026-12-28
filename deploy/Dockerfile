@@ -11,7 +11,7 @@ COPY frontend/web ./frontend/web
 RUN cd frontend/web && npm run build
 
 # ---- 后端:编译 Go(内嵌刚构建好的 dist),CGO 关闭以适配 modernc/sqlite ----
-FROM golang:1.24-alpine AS build
+FROM golang:1.25-alpine AS build
 RUN apk add --no-cache git
 WORKDIR /src
 COPY go.mod go.sum ./
