@@ -89,12 +89,20 @@ func seedDefaultPolicyAndRules() {
 		log.Warnf("seed rules: list %v", err)
 		return
 	}
-	seen := map[string]bool{}
+	byName := map[string]db.WafRule{}
 	for _, r := range existing {
-		seen[r.Name] = true
+		byName[r.Name] = r
 	}
 	for _, pr := range library {
-		if seen[pr.Name] {
+		if old, ok := byName[pr.Name]; ok {
+			// 早期播种漏存了 description(该列是后加的),这里按需回填,
+			// 只补空字段,不覆盖用户已改过的说明。
+			if old.Description == "" && pr.Description != "" {
+				old.Description = pr.Description
+				if err := old.Update(); err != nil {
+					log.Warnf("backfill rule %q description: %v", pr.Name, err)
+				}
+			}
 			continue
 		}
 		stage := pr.Phase
@@ -108,9 +116,11 @@ func seedDefaultPolicyAndRules() {
 		r := db.WafRule{
 			PolicyId:    target.ID,
 			Name:        pr.Name,
+			Kind:        rules.ValidKind(pr.Kind),
 			Stage:       stage,
 			ThreatLevel: level,
 			Category:    pr.Category,
+			Description: pr.Description,
 			Content:     pr.Content,
 			Enabled:     pr.Enabled, // 库默认 false,避免刚启动就对新流量误伤。
 		}

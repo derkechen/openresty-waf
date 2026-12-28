@@ -113,13 +113,14 @@ func Render(node db.WafNode, bindings []db.WafSiteBinding, sites map[db.Site]str
 		ccLua := renderCCRule(site.ID, domains, pol)
 		files = append(files, renderedFile{Rel: "om_waf/rules/cc-" + itoa(site.ID) + ".lua", Data: []byte(ccLua)})
 
-		// 该策略下的自定义 Lua 规则。
+		// 该策略下的自定义规则。Kind=lua 直接包行,Kind=dsl 先渲染为 Lua 壳。
 		for _, r := range rulesByPolicy[pol.ID] {
 			if !r.Enabled {
 				continue
 			}
 			name := "om_waf/rules/custom-" + itoa(pol.ID) + "-" + itoa(r.ID) + ".lua"
-			files = append(files, renderedFile{Rel: name, Data: []byte(wrapCustomRule(r.Content, sortedDomains(policyDomains[pol.ID])))})
+			body := ruleBody(r)
+			files = append(files, renderedFile{Rel: name, Data: []byte(wrapCustomRule(body, sortedDomains(policyDomains[pol.ID])))})
 		}
 
 		// 站点绑定证书 → 仅当节点配置了独立 AcmeDir 时下发(本地引擎由 OM 直接落盘,跳过)。
@@ -319,4 +320,35 @@ if not __om_match then
 end
 `, luaStringList(domains))
 	return guard + content
+}
+
+// ruleBody 将一条规则转为引擎可直接执行的 Lua 代码。
+//   - Kind == "dsl" → 渲染为 `return waf.dsl_exec(<long-bracket json>)` 壳。
+//   - Kind == "lua" 或其他 → 原样返回 Content(向后兼容,旧 DB 无 kind 列时行为不变)。
+func ruleBody(r db.WafRule) string {
+	if strings.EqualFold(strings.TrimSpace(r.Kind), "dsl") {
+		return renderDslShell(r.Content)
+	}
+	return r.Content
+}
+
+// renderDslShell 把 DSL JSON 文本包装成一段极薄的 Lua chunk。
+// 为避免 JSON 内容意外含 "==]" 导致长括号提前关闭,这里动态选择更长
+// 的 "[=*[*" 分隔符。另外 Lua 5.1 不允许长括号开头紧邻换行，这里
+// 确保 [==[ 与 JSON 首字符之间无多余换行。
+func renderDslShell(jsonText string) string {
+	trimmed := strings.TrimSpace(jsonText)
+	// 递增 等于号个数直到不与 trimmed 内容冲突。
+	for n := 1; n <= 8; n++ {
+		open := "[" + strings.Repeat("=", n) + "["
+		close := "]" + strings.Repeat("=", n) + "]"
+		if !strings.Contains(trimmed, close) {
+			return "-- [openresty-manager] DSL 声明式规则壳,请勿直接编辑;修改在后台规则页。\n" +
+				"return waf.dsl_exec(" + open + trimmed + close + ")\n"
+		}
+	}
+	// 8 个等于号仍冲突——几乎不可能,兼容回退到 JSON escape。
+	escaped := strings.NewReplacer(`\`, `\\`, `"`, `\"`, `\n`, `\n`, `\r`, `\r`, `\t`, `\t`).Replace(trimmed)
+	return "-- [openresty-manager] DSL fallback (escaped string)\n" +
+		"return waf.dsl_exec(\"" + escaped + "\")\n"
 }

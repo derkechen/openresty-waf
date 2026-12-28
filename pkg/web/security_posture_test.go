@@ -239,4 +239,3 @@ func TestDashboardLiveEmptyRecentIsArray(t *testing.T) {
 		t.Fatalf("recent_blocked want [], got %s", string(raw["recent_blocked"]))
 	}
 }
-

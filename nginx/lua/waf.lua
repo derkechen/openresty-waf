@@ -276,6 +276,220 @@ ctx = {
 
 _M.ctx = ctx
 
+-- ============================================================================
+-- DSL 声明式规则解释器。
+-- 契约与 Go 侧 pkg/rules/dsl.go 保持同步:修改 field / op / transform 枚举时,
+-- 两侧必须一起改,否则会出现「后台校验通过但引擎不识别」或反之。
+--
+-- 输入:一段 DSL JSON 字符串,形如
+--   { version=1, action="block", logic="all", conditions=[{field,op,value,ci,not,transform}] } )
+-- 命中语义:
+--   action=block → (RULE_BLOCK, detail)
+--   action=allow → (RULE_ALLOW)  — 直接放行,跳过后续规则
+--   action=log   → 写事件不拦截,返回 false
+-- 失败语义:JSON 解不开、版本不兼容、无 conditions → 一律返回 false,不阻断主流程。
+-- ============================================================================
+
+local function dsl_apply_transform(s, list)
+    if type(s) ~= "string" or type(list) ~= "table" then return s end
+    for _, t in ipairs(list) do
+        if t == "lower" then
+            s = string_lower(s)
+        elseif t == "upper" then
+            s = s:upper()
+        elseif t == "trim" then
+            s = (s:gsub("^%s+", ""):gsub("%s+$", ""))
+        elseif t == "urlDecode" then
+            s = ngx.unescape_uri(s)
+        elseif t == "doubleUrlDecode" then
+            s = ngx.unescape_uri(ngx.unescape_uri(s))
+        elseif t == "htmlEntityDecode" then
+            s = ctx.htmlEntityDecode(s)
+        elseif t == "base64Decode" then
+            s = ngx.decode_base64(s) or s
+        elseif t == "removeWhitespace" then
+            s = (s:gsub("%s+", ""))
+        elseif t == "removeNull" then
+            s = (s:gsub("%z", ""))
+        end
+    end
+    return s
+end
+
+-- dsl_get_field 从 ctx 抽字段,支持 reqHeaders.<name> 点号形式。
+-- 注意:ctx.reqHeaders / ctx.queryString 是惰性代理表(空表 + __index),
+-- pairs() 不会遍历惰性代理。DSL 需要整表扫描时,这里直接取真实表,避免误匹配。
+local function dsl_get_field(name)
+    if not name then return nil end
+    if name == "uri" then return ctx.uri end
+    if name == "method" then return ctx.method end
+    if name == "scheme" then return ctx.scheme end
+    if name == "host" then return ctx.host end
+    if name == "args" or name == "queryString" then return ctx.args end
+    if name == "uriArgs" then return ngx.req.get_uri_args(200) end
+    if name == "userAgent" then return ctx.userAgent end
+    if name == "referer" then return ctx.referer end
+    if name == "contentType" then return ctx.reqContentType end
+    if name == "contentLength" then return ctx.reqContentLength end
+    if name == "cookie" then return ctx.reqHeaders and ctx.reqHeaders["cookie"] end
+    if name == "bodyRaw" then return ctx.form and ctx.form.RAW end
+    if name == "formArgs" then return ctx.form and ctx.form.FORM end
+    if name == "bodyJson" then return ctx.form and ctx.form.RAW end
+    if name == "reqHeaders" then return ngx.req.get_headers(200) end
+    if name == "ip" then return ctx.ip end
+    if name == "xff" then return ctx.XFF end
+    if name == "country" or name == "iso" then
+        if om_ok and om_mod and om_mod.ip_info then
+            local i, c = om_mod.ip_info(ctx.ip or "")
+            return name == "iso" and i or c
+        end
+        return ""
+    end
+    -- reqHeaders.<name>:仅支持从 reqHeaders 取特定头(单键访问会触发惰性代理 __index)。
+    local dot = string_find(name, ".", 1, true)
+    if dot and string_sub(name, 1, dot - 1) == "reqHeaders" then
+        local hdr = string_sub(name, dot + 1)
+        return ctx.reqHeaders and ctx.reqHeaders[hdr]
+    end
+    return nil
+end
+
+-- dsl_one:对单个 string 跑一个条件(已 transform/lower 处理完的 subject)。
+local function dsl_one(s, cond, ci)
+    if type(s) == "number" then s = tostring(s) end
+    if type(s) ~= "string" then return false end
+    local op = cond.op
+    local value = cond.value
+    if ci then s = string_lower(s) end
+    if op == "equals" then
+        local v = ci and string_lower(tostring(value or "")) or tostring(value or "")
+        return s == v
+    elseif op == "notEquals" then
+        local v = ci and string_lower(tostring(value or "")) or tostring(value or "")
+        return s ~= v
+    elseif op == "contains" or op == "notContains" then
+        local v = ci and string_lower(tostring(value or "")) or tostring(value or "")
+        local hit = v ~= "" and string_find(s, v, 1, true) ~= nil
+        if op == "notContains" then return not hit end
+        return hit
+    elseif op == "startsWith" then
+        local v = ci and string_lower(tostring(value or "")) or tostring(value or "")
+        return string_sub(s, 1, #v) == v
+    elseif op == "endsWith" then
+        local v = ci and string_lower(tostring(value or "")) or tostring(value or "")
+        local rev = #s - #v + 1
+        return rev >= 1 and string_sub(s, rev) == v
+    elseif op == "rgx" or op == "notRgx" then
+        local hit = ctx.rgxMatch(s, value, ci and "ioj" or "jo")
+        if op == "notRgx" then return not hit end
+        return hit
+    elseif op == "pm" then
+        return ctx.pmMatch(s, value)
+    elseif op == "in" then
+        return ctx.inArray(s, value)
+    elseif op == "gt" or op == "gte" or op == "lt" or op == "lte" then
+        local n = tonumber(s)
+        local v = tonumber(value)
+        if not n or not v then return false end
+        if op == "gt" then return n > v end
+        if op == "gte" then return n >= v end
+        if op == "lt" then return n < v end
+        return n <= v
+    end
+    return false
+end
+
+-- dsl_match_one:一个条件对 subject 的匹配。table 型 subject 取 any-of 语义。
+local function dsl_match_one(subject, cond)
+    local op = cond.op
+    if op == "exists" then
+        local has = subject ~= nil and subject ~= ""
+        if type(subject) == "table" then has = next(subject) ~= nil end
+        if cond.not then has = not has end
+        return has
+    elseif op == "notExists" then
+        local empty = subject == nil or subject == ""
+        if type(subject) == "table" then empty = next(subject) == nil end
+        if cond.not then empty = not empty end
+        return empty
+    end
+
+    if subject == nil then
+        -- 无字段时:仅 notEquals/notContains/notRgx/not 才有机会命中
+        local neg = (op == "notEquals" or op == "notContains" or op == "notRgx")
+        local hit = neg
+        if cond.not then hit = not hit end
+        return hit
+    end
+
+    local ci = cond.ci and true or false
+    local hit = false
+    if type(subject) == "table" then
+        for _, v in pairs(subject) do
+            if type(v) == "table" then
+                for _, item in ipairs(v) do
+                    local s = dsl_apply_transform(item, cond.transform)
+                    if dsl_one(s, cond, ci) then hit = true; break end
+                end
+            else
+                local s = dsl_apply_transform(v, cond.transform)
+                if dsl_one(s, cond, ci) then hit = true end
+            end
+            if hit then break end
+        end
+    else
+        local s = dsl_apply_transform(subject, cond.transform)
+        hit = dsl_one(s, cond, ci)
+    end
+    if cond.not then hit = not hit end
+    return hit
+end
+
+local function dsl_exec(dslJson)
+    if not cjson_ok or type(dslJson) ~= "string" or dslJson == "" then
+        return false
+    end
+    local doc = cjson.decode(dslJson)
+    if type(doc) ~= "table" then return false end
+    if doc.version and doc.version ~= 1 then
+        ngx_log(ngx_WARN, "waf.dsl_exec: unsupported version ", tostring(doc.version))
+        return false
+    end
+    local action = doc.action or "block"
+    local logic = doc.logic or "all"
+    local conds = doc.conditions
+    if type(conds) ~= "table" or #conds == 0 then return false end
+
+    local hitCount = 0
+    local firstHit = nil
+    for _, cond in ipairs(conds) do
+        local raw = dsl_get_field(cond.field)
+        local hit = dsl_match_one(raw, cond)
+        if hit then
+            hitCount = hitCount + 1
+            if not firstHit then
+                local v = type(cond.value) == "table" and "<list>" or tostring(cond.value or "")
+                firstHit = (cond.field or "?") .. " " .. (cond.op or "?") .. " " .. v
+            end
+        end
+        if logic == "all" and not hit then
+            return false
+        end
+    end
+    local matched = (logic == "all") or (hitCount > 0)
+    if not matched then return false end
+
+    if action == "allow" then
+        return _M.RULE_ALLOW
+    elseif action == "log" then
+        write_event(ctx._current_source, "dsl_log:" .. (firstHit or ""))
+        return false
+    end
+    return _M.RULE_BLOCK, "dsl:" .. (firstHit or "")
+end
+
+ctx.dsl_exec = dsl_exec
+
 local rules = {}
 local index_path = "/opt/om/nginx/lua/om_waf/index.txt"
 

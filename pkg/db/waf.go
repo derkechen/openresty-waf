@@ -141,16 +141,24 @@ func (t *WafSiteBinding) DeleteAll(ids []uint) error {
 	return Db.Delete(t, "id IN ?", ids).Error
 }
 
-// WafRule 是用户自定义 Lua 规则(受控 DSL),渲染进 uuWAF 可读的规则文件。
+// WafRule 是用户自定义规则。Kind 区分两种形式:
+//   - "lua"(默认):content 为一段 Lua chunk,直接交给引擎执行;
+//   - "dsl":content 为声明式 JSON(matcher/action),同步器会渲染成
+//     `return waf.dsl_exec([[<json>]])` 的薄壳 chunk,保持引擎侧加载协议不变。
+//
 // Category 由规则库(pkg/rules/library/*.json)带过来,给态势页做维度聚合用;
 // 用户在前端手动新建规则时可以留空,后端会按 unknown 处理。
 type WafRule struct {
 	Model
 	PolicyId    uint   `json:"policy_id"`
 	Name        string `gorm:"type:varchar(64)" json:"name"`
+	Kind        string `gorm:"type:varchar(16);default:lua" json:"kind"`
 	Stage       string `gorm:"type:varchar(32)" json:"stage"`
 	ThreatLevel string `gorm:"type:varchar(16)" json:"threat_level"`
 	Category    string `gorm:"type:varchar(32);index" json:"category"`
+	// Description 是给人看的简短说明,列表用它替代原始 content(内容太噪声)。
+	// 规则库(library/*.json)自带;用户手动建规则时可填,留空前端会按内容兜底摘要。
+	Description string `gorm:"type:text" json:"description"`
 	Content     string `json:"content"`
 	Enabled     bool   `json:"enabled"`
 }

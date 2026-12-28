@@ -1,0 +1,17 @@
+{
+  "name": "[DSL] 空 User-Agent 拦截",
+  "kind": "dsl",
+  "category": "scanner",
+  "level": "medium",
+  "phase": "request",
+  "enabled": false,
+  "description": "无 User-Agent 或 UA 为空串的请求多半来自脚本。演示 notExists 操作符 + logic=all 的用法。",
+  "content": {
+    "version": 1,
+    "action": "block",
+    "logic": "all",
+    "conditions": [
+      { "field": "userAgent", "op": "notExists" }
+    ]
+  }
+}

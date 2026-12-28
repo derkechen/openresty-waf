@@ -158,7 +158,7 @@ func TestWafRuleValidation(t *testing.T) {
 		{"missing policy", map[string]any{"name": "x", "content": "return false"}, "必须选择所属策略"},
 		{"unknown policy", map[string]any{"policy_id": 999, "name": "x", "content": "return false"}, "不存在"},
 		{"empty name", map[string]any{"policy_id": pol.ID, "content": "return false"}, "规则名称不能为空"},
-		{"empty content", map[string]any{"policy_id": pol.ID, "name": "x", "content": "   "}, "Lua 规则内容不能为空"},
+		{"empty content", map[string]any{"policy_id": pol.ID, "name": "x", "content": "   "}, "规则内容不能为空"},
 	}
 	for _, tc := range cases {
 		b, _ := json.Marshal(tc.body)

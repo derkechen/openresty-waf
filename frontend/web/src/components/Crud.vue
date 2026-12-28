@@ -60,17 +60,17 @@
               </label>
 
               <div v-else-if="f.type === 'textarea'" class="ta-wrap">
-                <div v-if="f.templates && f.templates.length" class="ta-tools">
+                <div v-if="resolveTemplates(f).length" class="ta-tools">
                   <span class="muted">快速插入模板:</span>
                   <button
-                    v-for="t in f.templates"
+                    v-for="t in resolveTemplates(f)"
                     :key="t.label"
                     class="chip"
                     type="button"
                     @click="applyTemplate(f, t)"
                   >{{ t.label }}</button>
                 </div>
-                <textarea v-model="form[f.key]" :placeholder="f.placeholder || ''" spellcheck="false"></textarea>
+                <textarea v-model="form[f.key]" :placeholder="placeholderFor(f)" spellcheck="false"></textarea>
               </div>
 
               <input v-else-if="f.type === 'number'" type="number" v-model.number="form[f.key]" :placeholder="f.placeholder || ''" />
@@ -172,11 +172,25 @@ export default {
       // 模板可以覆盖整个字段值(replace),也可以追加到已有内容之后(默认追加)。
       if (!tpl || !tpl.content) return
       const cur = this.form[field.key] || ''
-      if (tpl.replace || !cur.trim()) {
+      if (tpl.replace || !String(cur).trim()) {
         this.form[field.key] = tpl.content
       } else {
-        this.form[field.key] = cur.replace(/\s*$/, '') + '\n\n' + tpl.content
+        this.form[field.key] = String(cur).replace(/\s*$/, '') + '\n\n' + tpl.content
       }
+    },
+    // 模板支持两种形式:静态 field.templates 或函数 field.templatesFn(form) —
+    // 后者用于依赖当前 form 其他字段(如 kind)动态切换模板集的场景。
+    resolveTemplates(field) {
+      if (typeof field.templatesFn === 'function') {
+        try { return field.templatesFn(this.form) || [] } catch { return [] }
+      }
+      return field.templates || []
+    },
+    placeholderFor(field) {
+      if (typeof field.placeholderFn === 'function') {
+        try { return field.placeholderFn(this.form) || '' } catch { return field.placeholder || '' }
+      }
+      return field.placeholder || ''
     },
     validateForm() {
       // 依次遍历 required 字段,遇到空值立即返回中文提示。

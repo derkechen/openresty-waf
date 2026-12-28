@@ -21,14 +21,30 @@ import (
 var embedded embed.FS
 
 // Rule 是一条外置规则的完整定义,JSON 存储。
+// Kind 区分 "lua"(默认)与 "dsl"(声明式 matcher/action JSON):
+//   - lua:Content 为一段 Lua chunk,同旧行为;
+//   - dsl:Content 为 DSL JSON 文本,同步器会将其包成
+//     `return waf.dsl_exec(<json>)` 的薄壳 chunk。
 type Rule struct {
 	Name        string `json:"name"`
+	Kind        string `json:"kind"` // lua(默认) / dsl
 	Category    string `json:"category"`
 	Level       string `json:"level"` // low / medium / high
 	Phase       string `json:"phase"` // request(当前引擎仅支持请求阶段)
 	Enabled     bool   `json:"enabled"`
 	Description string `json:"description"`
-	Content     string `json:"content"` // Lua 规则脚本
+	Content     string `json:"content"` // Lua 脚本或 DSL JSON 文本
+}
+
+// ValidKind 归一化规则类型。空串或未知值都回到 "lua",保证旧库无 kind
+// 字段时行为不变。返回一个回退后的规范名。
+func ValidKind(k string) string {
+	switch strings.ToLower(strings.TrimSpace(k)) {
+	case "dsl":
+		return "dsl"
+	default:
+		return "lua"
+	}
 }
 
 // validLevel 归一化威胁等级,未知值统一降为 medium。
@@ -44,17 +60,51 @@ func validLevel(l string) string {
 }
 
 // parseFile 解析并校验单个 JSON 文件内容,返回可安全使用的 Rule。
+// content 字段支持两种写法(取决于 kind):
+//   - 字符串:传统形式,Lua 脚本或转义后的 DSL JSON 文本。
+//   - 对象:仅限 kind=dsl。直接写 DSL 结构体,避免双重 JSON 转义,
+//     与开发体验友好的库文件。解析后重新 marshal 为紧凑字符串存储。
 func parseFile(raw []byte) (*Rule, error) {
-	var r Rule
-	if err := json.Unmarshal(raw, &r); err != nil {
+	var probe struct {
+		Name        string          `json:"name"`
+		Kind        string          `json:"kind"`
+		Category    string          `json:"category"`
+		Level       string          `json:"level"`
+		Phase       string          `json:"phase"`
+		Enabled     bool            `json:"enabled"`
+		Description string          `json:"description"`
+		Content     json.RawMessage `json:"content"`
+	}
+	if err := json.Unmarshal(raw, &probe); err != nil {
 		return nil, fmt.Errorf("json: %w", err)
 	}
-	r.Name = strings.TrimSpace(r.Name)
+	kind := ValidKind(probe.Kind)
+	content, cerr := normalizeContent(kind, probe.Content)
+	if cerr != nil {
+		return nil, cerr
+	}
+	r := &Rule{
+		Name:        strings.TrimSpace(probe.Name),
+		Kind:        kind,
+		Category:    probe.Category,
+		Level:       probe.Level,
+		Phase:       probe.Phase,
+		Enabled:     probe.Enabled,
+		Description: probe.Description,
+		Content:     content,
+	}
 	if r.Name == "" {
 		return nil, fmt.Errorf("missing name")
 	}
 	if strings.TrimSpace(r.Content) == "" {
 		return nil, fmt.Errorf("rule %q: empty content", r.Name)
+	}
+	if r.Kind == "dsl" {
+		// 内嵌库里的 DSL 规则也必须能过 schema,避免用户拿到一个
+		// 运行时就失败的壳。校验失败当作整体解析失败处理。
+		if err := ValidateDSL([]byte(r.Content)); err != nil {
+			return nil, fmt.Errorf("rule %q: dsl invalid: %w", r.Name, err)
+		}
 	}
 	if r.Category == "" {
 		r.Category = "general"
@@ -63,7 +113,42 @@ func parseFile(raw []byte) (*Rule, error) {
 		r.Phase = "request"
 	}
 	r.Level = validLevel(r.Level)
-	return &r, nil
+	return r, nil
+}
+
+// normalizeContent 把 content 字段归一为字符串。对象形式只允许 DSL。
+func normalizeContent(kind string, raw json.RawMessage) (string, error) {
+	trimmed := []byte(strings.TrimSpace(string(raw)))
+	if len(trimmed) == 0 || string(trimmed) == "null" {
+		return "", fmt.Errorf("missing content")
+	}
+	if trimmed[0] == '"' {
+		var s string
+		if err := json.Unmarshal(trimmed, &s); err != nil {
+			return "", fmt.Errorf("content string: %w", err)
+		}
+		return s, nil
+	}
+	// 非字符串 → 仅 DSL 支持对象形式。
+	if kind != "dsl" {
+		return "", fmt.Errorf("lua rule content must be a string, got JSON value")
+	}
+	// 紧凑一行的 JSON,避免缩进进入 DB。
+	var buf strings.Builder
+	if err := compactJSON(trimmed, &buf); err != nil {
+		return "", fmt.Errorf("content dsl object: %w", err)
+	}
+	return buf.String(), nil
+}
+
+func compactJSON(raw []byte, out *strings.Builder) error {
+	var v interface{}
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return err
+	}
+	enc := json.NewEncoder(out)
+	enc.SetEscapeHTML(false)
+	return enc.Encode(v)
 }
 
 // Load 读取默认内嵌库,并在 externalDir 非空时叠加外部规则。

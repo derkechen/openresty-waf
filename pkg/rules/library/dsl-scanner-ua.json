@@ -1,0 +1,34 @@
+{
+  "name": "[DSL] 常见扫描器 UA 拉黑",
+  "kind": "dsl",
+  "category": "scanner",
+  "level": "high",
+  "phase": "request",
+  "enabled": false,
+  "description": "sqlmap / nikto / masscan / nmap / dirbuster / wpscan 等已知扫描器 User-Agent 匹配即拦截。演示 pm(patterns match)操作符的多模式列表用法。",
+  "content": {
+    "version": 1,
+    "action": "block",
+    "logic": "all",
+    "conditions": [
+      {
+        "field": "userAgent",
+        "op": "pm",
+        "value": [
+          "sqlmap",
+          "nikto",
+          "masscan",
+          "zgrab",
+          "nmap",
+          "dirbuster",
+          "gobuster",
+          "wpscan",
+          "acunetix",
+          "openvas",
+          "nessus"
+        ],
+        "transform": ["lower"]
+      }
+    ]
+  }
+}

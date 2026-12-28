@@ -1,0 +1,40 @@
+{
+  "name": "[DSL] SQLi 关键字 (union select / information_schema / sleep)",
+  "kind": "dsl",
+  "category": "injection",
+  "level": "high",
+  "phase": "request",
+  "enabled": false,
+  "description": "声明式 SQL 注入拦截示例:queryString + bodyRaw 中出现典型 payload(union select / information_schema / sleep / benchmark)即拦截。logic=any 表示任一条件命中即触发。",
+  "content": {
+    "version": 1,
+    "action": "block",
+    "logic": "any",
+    "conditions": [
+      {
+        "field": "queryString",
+        "op": "rgx",
+        "value": "(?i)union\\s+(all\\s+)?select",
+        "transform": ["urlDecode"]
+      },
+      {
+        "field": "queryString",
+        "op": "rgx",
+        "value": "(?i)information_schema\\.",
+        "transform": ["urlDecode"]
+      },
+      {
+        "field": "queryString",
+        "op": "rgx",
+        "value": "(?i)(sleep\\s*\\(|benchmark\\s*\\(|pg_sleep\\s*\\()",
+        "transform": ["urlDecode"]
+      },
+      {
+        "field": "bodyRaw",
+        "op": "rgx",
+        "value": "(?i)union\\s+(all\\s+)?select",
+        "transform": ["urlDecode"]
+      }
+    ]
+  }
+}

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"om/pkg/db"
+	"om/pkg/rules"
 	"om/pkg/waf"
 
 	"github.com/labstack/echo/v4"
@@ -83,7 +84,14 @@ func validateWafRule(r *db.WafRule) string {
 		return "规则名称最长 64 字符"
 	}
 	if strings.TrimSpace(r.Content) == "" {
-		return "Lua 规则内容不能为空(至少写 `return false`)"
+		return "规则内容不能为空(Lua 至少写 `return false`,DSL 至少包含一个 condition)"
+	}
+	// Kind 归一化 + DSL 入库前强校验,避免下发后才在引擎里发现。
+	r.Kind = rules.ValidKind(r.Kind)
+	if r.Kind == "dsl" {
+		if err := rules.ValidateDSL([]byte(r.Content)); err != nil {
+			return "DSL 校验失败:" + err.Error()
+		}
 	}
 	r.Name = name
 	return ""

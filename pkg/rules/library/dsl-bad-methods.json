@@ -1,0 +1,22 @@
+{
+  "name": "[DSL] HTTP 方法白名单 (仅放行 GET/POST/HEAD)",
+  "kind": "dsl",
+  "category": "protocol",
+  "level": "medium",
+  "phase": "request",
+  "enabled": false,
+  "description": "拦截 PUT/DELETE/TRACE/CONNECT/OPTIONS 等非常规方法。演示 in 操作符 + not=true 的白名单写法。若站点自行使用 PUT/DELETE,请扩充 value 数组。",
+  "content": {
+    "version": 1,
+    "action": "block",
+    "logic": "all",
+    "conditions": [
+      {
+        "field": "method",
+        "op": "in",
+        "value": ["GET", "POST", "HEAD"],
+        "not": true
+      }
+    ]
+  }
+}

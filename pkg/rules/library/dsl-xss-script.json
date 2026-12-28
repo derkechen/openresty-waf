@@ -1,0 +1,40 @@
+{
+  "name": "[DSL] XSS 特征 (<script> / javascript: / on*=)",
+  "kind": "dsl",
+  "category": "xss",
+  "level": "high",
+  "phase": "request",
+  "enabled": false,
+  "description": "反射型 XSS 常见 payload 拦截:先 urlDecode + htmlEntityDecode 再匹配 <script>、javascript:、onerror= 等模式。transform 管道演示 DSL 的多级预处理能力。",
+  "content": {
+    "version": 1,
+    "action": "block",
+    "logic": "any",
+    "conditions": [
+      {
+        "field": "queryString",
+        "op": "rgx",
+        "value": "<\\s*script[^>]*>",
+        "transform": ["urlDecode", "htmlEntityDecode", "lower"]
+      },
+      {
+        "field": "queryString",
+        "op": "rgx",
+        "value": "javascript\\s*:",
+        "transform": ["urlDecode", "htmlEntityDecode", "lower"]
+      },
+      {
+        "field": "queryString",
+        "op": "rgx",
+        "value": "\\bon(error|load|click|mouseover|focus)\\s*=",
+        "transform": ["urlDecode", "htmlEntityDecode", "lower"]
+      },
+      {
+        "field": "bodyRaw",
+        "op": "rgx",
+        "value": "<\\s*script[^>]*>",
+        "transform": ["htmlEntityDecode", "lower"]
+      }
+    ]
+  }
+}
