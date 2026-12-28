@@ -43,6 +43,7 @@ func seedDefaultPolicyAndRules() {
 	}
 	var target db.WafPolicy
 	found := false
+	// 1) 优先命中「默认策略」。
 	for _, p := range policies {
 		if p.Name == "默认策略" {
 			target = p
@@ -50,11 +51,22 @@ func seedDefaultPolicyAndRules() {
 			break
 		}
 	}
-	if !found {
-		if len(policies) > 0 {
-			// 已存在其它策略但用户没建 "默认策略",尊重用户选择不再新建。
-			return
+	// 2) 找不到但已有其它策略(线上早期部署常见,如「基础防护」):
+	//    回落到 ID 最小的既有策略,让规则库能补种进去;旧版这里直接 return,
+	//    导致容器升级后规则页空、态势页无数据。
+	if !found && len(policies) > 0 {
+		min := policies[0]
+		for _, p := range policies[1:] {
+			if p.ID < min.ID {
+				min = p
+			}
 		}
+		target = min
+		found = true
+		log.Infof("seed rules: '默认策略' 不存在,回落到 policy_id=%d (%s)", target.ID, target.Name)
+	}
+	// 3) 完全没有策略,新建「默认策略」。
+	if !found {
 		target = db.WafPolicy{
 			Name:        "默认策略",
 			Enabled:     true,

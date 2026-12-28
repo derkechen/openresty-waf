@@ -193,3 +193,50 @@ func EventLogPathForTest(t *testing.T) string {
 	}
 	return v
 }
+
+// TestDashboardTopEmptyIsArray 锁住空态契约:无事件时 top_ips/top_hosts/top_cats/
+// top_rules/top_regions 必须序列化为 [],而不是 null — 旧版 GORM Scan 到 nil 切片
+// 会写 null,前端 echarts 报 "Cannot read properties of undefined (reading 'type')"。
+func TestDashboardTopEmptyIsArray(t *testing.T) {
+	setupPosture(t)
+	e := echo.New()
+	req := httptest.NewRequest(http.MethodGet, "/dashboard/top?range=24h", nil)
+	rec := httptest.NewRecorder()
+	ctx := e.NewContext(req, rec)
+	if err := dashboardTop(ctx); err != nil {
+		t.Fatalf("top: %v", err)
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+		t.Fatalf("unmarshal: %v body=%s", err, rec.Body.String())
+	}
+	for _, k := range []string{"top_ips", "top_hosts", "top_cats", "top_rules", "top_regions"} {
+		v, ok := raw[k]
+		if !ok {
+			t.Fatalf("missing key %q in body: %s", k, rec.Body.String())
+		}
+		if string(v) != "[]" {
+			t.Fatalf("%s want [], got %s", k, string(v))
+		}
+	}
+}
+
+// TestDashboardLiveEmptyRecentIsArray 同理锁住 live.recent_blocked 的空态。
+func TestDashboardLiveEmptyRecentIsArray(t *testing.T) {
+	setupPosture(t)
+	e := echo.New()
+	req := httptest.NewRequest(http.MethodGet, "/dashboard/live", nil)
+	rec := httptest.NewRecorder()
+	ctx := e.NewContext(req, rec)
+	if err := dashboardLive(ctx); err != nil {
+		t.Fatalf("live: %v", err)
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+		t.Fatalf("unmarshal: %v body=%s", err, rec.Body.String())
+	}
+	if string(raw["recent_blocked"]) != "[]" {
+		t.Fatalf("recent_blocked want [], got %s", string(raw["recent_blocked"]))
+	}
+}
+

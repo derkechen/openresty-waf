@@ -308,3 +308,49 @@ func TestPresetRulesRenderClean(t *testing.T) {
 		}
 	}
 }
+
+// TestSeedRulesFallbackToExistingPolicy 复现线上现场:旧部署已经建了一个不叫
+// “默认策略”的策略(如“基础防护”)。新镜像升级后 seed 应回落到这个策略上,把
+// 参考规则补种进去,而不是直接 return 导致规则页空。旧版行为会回归。
+func TestSeedRulesFallbackToExistingPolicy(t *testing.T) {
+	dir := t.TempDir()
+	dsn := filepath.Join(dir, "data.db")
+	if err := db.InitDB("sqlite", dsn); err != nil {
+		t.Fatalf("init db: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+
+	// 先建一个不叫「默认策略」的旧策略,模拟已部署实例的现场。
+	legacy := db.WafPolicy{Name: "基础防护", Enabled: true, CCWindow: 60, CCThreshold: 120, CCBlockTime: 300}
+	if err := legacy.Insert(); err != nil {
+		t.Fatalf("insert legacy policy: %v", err)
+	}
+
+	seedDefaultPolicyAndRules()
+
+	// 不应新建「默认策略」。
+	var defCount int64
+	if err := db.Db.Model(&db.WafPolicy{}).Where("name = ?", "默认策略").Count(&defCount).Error; err != nil {
+		t.Fatalf("count default: %v", err)
+	}
+	if defCount != 0 {
+		t.Fatalf("seed should not create 默认策略 when another policy exists, got %d", defCount)
+	}
+
+	// 规则应落在旧策略下。
+	rules, err := (&db.WafRule{}).GetByPolicy(legacy.ID)
+	if err != nil {
+		t.Fatalf("list legacy rules: %v", err)
+	}
+	want := embeddedRuleCount(t)
+	if len(rules) != want {
+		t.Fatalf("want %d seeded rules under fallback policy, got %d", want, len(rules))
+	}
+
+	// 幂等:再跑一次不重复。
+	seedDefaultPolicyAndRules()
+	rules2, _ := (&db.WafRule{}).GetByPolicy(legacy.ID)
+	if len(rules2) != want {
+		t.Fatalf("second seed leaked duplicates: %d", len(rules2))
+	}
+}

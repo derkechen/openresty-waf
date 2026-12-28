@@ -191,14 +191,22 @@ func dashboardTop(c echo.Context) error {
 		Key string `json:"key"`
 		N   int64  `json:"count"`
 	}
+	// 必须初始化为空切片,否则 GORM 无命中时 out == nil,JSON 序列化为 null,
+	// 前端 echarts 会抛 "Cannot read properties of undefined (reading 'type')"。
 	top := func(field string) ([]kv, error) {
-		var out []kv
+		out := []kv{}
 		err := db.Db.Model(&db.WafEvent{}).
 			Select(field+" as key, COUNT(*) as n").
 			Where("ts >= ? AND "+field+" != ''", since).
 			Group("key").Order("n desc").Limit(limit).
 			Scan(&out).Error
-		return out, err
+		if err != nil {
+			return nil, err
+		}
+		if out == nil {
+			out = []kv{}
+		}
+		return out, nil
 	}
 
 	ips, err := top("ip")
@@ -247,12 +255,15 @@ func dashboardLive(c echo.Context) error {
 		Level    string    `json:"level"`
 		Detail   string    `json:"detail"`
 	}
-	var recent []liveEvent
+	recent := []liveEvent{}
 	err := db.Db.Model(&db.WafEvent{}).
 		Select("ts, ip, iso, country, host, uri, rule, category, level, detail").
 		Order("ts desc").Limit(20).Scan(&recent).Error
 	if err != nil {
 		return c.JSON(http.StatusOK, echo.Map{"error": err.Error()})
+	}
+	if recent == nil {
+		recent = []liveEvent{}
 	}
 
 	stats := fetchOmStatsRaw()
