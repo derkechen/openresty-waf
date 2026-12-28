@@ -405,12 +405,12 @@ local function dsl_match_one(subject, cond)
     if op == "exists" then
         local has = subject ~= nil and subject ~= ""
         if type(subject) == "table" then has = next(subject) ~= nil end
-        if cond.not then has = not has end
+        if cond["not"] then has = not has end
         return has
     elseif op == "notExists" then
         local empty = subject == nil or subject == ""
         if type(subject) == "table" then empty = next(subject) == nil end
-        if cond.not then empty = not empty end
+        if cond["not"] then empty = not empty end
         return empty
     end
 
@@ -418,7 +418,7 @@ local function dsl_match_one(subject, cond)
         -- 无字段时:仅 notEquals/notContains/notRgx/not 才有机会命中
         local neg = (op == "notEquals" or op == "notContains" or op == "notRgx")
         local hit = neg
-        if cond.not then hit = not hit end
+        if cond["not"] then hit = not hit end
         return hit
     end
 
@@ -441,7 +441,7 @@ local function dsl_match_one(subject, cond)
         local s = dsl_apply_transform(subject, cond.transform)
         hit = dsl_one(s, cond, ci)
     end
-    if cond.not then hit = not hit end
+    if cond["not"] then hit = not hit end
     return hit
 end
 

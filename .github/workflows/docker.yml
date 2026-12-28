@@ -26,6 +26,24 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # 语法门禁:CI 之前从不加载下发的 lua,保留字/语法错误(如 cond.not 用 Lua 关键字做点号字段)
+      # 能一路进镜像并在运行期让 access_by_lua 整站 500。这里用 luajit 把每份 lua 编译成字节码,
+      # 只查语法(未定义全局如 ngx 不影响编译),任一文件失败即中断,阻止坏镜像被推送。
+      - name: Lint Lua (syntax gate)
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y luajit
+          fail=0
+          for f in nginx/lua/*.lua; do
+            if luajit -bl "$f" >/dev/null 2>lua_err.log; then
+              echo "lua OK   $f"
+            else
+              echo "lua FAIL $f"; cat lua_err.log; fail=1
+            fi
+          done
+          rm -f lua_err.log
+          exit $fail
+
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
 
