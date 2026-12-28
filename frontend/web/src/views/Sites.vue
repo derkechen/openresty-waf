@@ -39,7 +39,7 @@
           </tr>
         </tbody>
       </table>
-      <p v-else class="empty">还没有站点。点击右上角「新增站点」开始 —— 需先在「上游」定义后端服务器、在「证书 / DNS」准备好 HTTPS 证书。</p>
+      <p v-else class="empty">还没有站点。点击右上角「新增站点」开始 —— 反代站需先准备「上游」与证书;静态站只需在「转发规则」里选「静态站点」并填目录,再把页面放到宿主机 ./om_sites/&lt;目录&gt;/ 下。</p>
     </div>
 
     <div v-if="show" class="modal-mask" @click.self="show = false">
@@ -107,24 +107,36 @@
 
         <!-- 转发规则 -->
         <section class="sec">
-          <div class="sec-t">转发规则<InfoTip html="把站点路径反代到某个上游(后端服务器组)。路径以 / 开头;上游路径为转发到后端时重写的路径,默认 /。" /></div>
-          <div v-if="!upstreamOptions.length" class="hint-warn" style="margin-top: 0; margin-bottom: 10px">
+          <div class="sec-t">转发规则<InfoTip html="【反向代理】把站点路径反代到某个上游(后端服务器组);上游路径为转发到后端时重写的路径,默认 /。<br />【静态站点】由引擎直接读取挂载目录下的文件,目录名对应宿主机 <b>./om_sites/&lt;站点目录&gt;/</b>,把 index.html 等页面放进去即可访问;留空则默认用站点域名作为目录名。勾选 SPA 回落后,未命中的路径会回送到 /index.html(Vue/React history 路由需要),不勾选则返回 404。" /></div>
+          <div v-if="!upstreamOptions.length && hasProxyLocation" class="hint-warn" style="margin-top: 0; margin-bottom: 10px">
             还没有上游,请先到
             <a @click="go('upstreams')">上游</a>
             页创建后端服务器组。
           </div>
-          <div class="list-head loc-head"><span>路径</span><span>协议</span><span>上游</span><span>上游路径</span><span></span></div>
+          <div class="list-head loc-head"><span>路径</span><span>类型</span><span>协议</span><span>上游</span><span>上游路径</span><span></span></div>
           <div v-for="(loc, i) in form.locations" :key="'loc' + i" class="dyn-row loc-row">
             <input v-model="form.locations[i].path" placeholder="/" />
-            <select v-model="form.locations[i].protocol">
-              <option value="http">http</option>
-              <option value="https">https</option>
+            <select v-model="form.locations[i].type">
+              <option value="proxy">反向代理</option>
+              <option value="static">静态站点</option>
             </select>
-            <select v-model.number="form.locations[i].upstream_id">
-              <option :value="0">— 选择上游 —</option>
-              <option v-for="o in upstreamOptions" :key="o.value" :value="o.value">{{ o.label }}</option>
-            </select>
-            <input v-model="form.locations[i].upstream_path" placeholder="/ (转发到上游的路径)" />
+            <template v-if="form.locations[i].type === 'static'">
+              <input v-model="form.locations[i].root" class="span-2" :placeholder="staticDirHint()" />
+              <label class="ck">
+                <input type="checkbox" v-model="form.locations[i].spa" style="width: auto" /> SPA 回落
+              </label>
+            </template>
+            <template v-else>
+              <select v-model="form.locations[i].protocol">
+                <option value="http">http</option>
+                <option value="https">https</option>
+              </select>
+              <select v-model.number="form.locations[i].upstream_id">
+                <option :value="0">— 选择上游 —</option>
+                <option v-for="o in upstreamOptions" :key="o.value" :value="o.value">{{ o.label }}</option>
+              </select>
+              <input v-model="form.locations[i].upstream_path" placeholder="/ (转发到上游的路径)" />
+            </template>
             <button class="icon-btn" :disabled="form.locations.length <= 1" title="删除该规则" @click="form.locations.splice(i, 1)">✕</button>
           </div>
           <button class="link-btn" @click="addLocation">＋ 添加转发规则</button>
@@ -157,6 +169,10 @@
 import { api } from '../api'
 import InfoTip from '../components/InfoTip.vue'
 
+function blankLocation() {
+  return { path: '/', type: 'proxy', protocol: 'http', upstream_id: 0, upstream_path: '/', root: '', spa: false }
+}
+
 function blankForm() {
   return {
     id: 0,
@@ -167,7 +183,7 @@ function blankForm() {
       { port: 443, ssl: true },
     ],
     cert_id: 0,
-    locations: [{ path: '/', protocol: 'http', upstream_id: 0, upstream_path: '/' }],
+    locations: [blankLocation()],
     http2: true,
     ipv6: false,
     cache: false,
@@ -194,6 +210,9 @@ export default {
   computed: {
     hasSslListener() {
       return this.form.listeners.some((l) => l.ssl && Number(l.port) > 0)
+    },
+    hasProxyLocation() {
+      return this.form.locations.some((l) => l.type !== 'static')
     },
   },
   async mounted() {
@@ -250,7 +269,12 @@ export default {
       }
     },
     addLocation() {
-      this.form.locations.push({ path: '/', protocol: 'http', upstream_id: 0, upstream_path: '/' })
+      this.form.locations.push(blankLocation())
+    },
+    // 静态目录留空时由后端回落到首个精确域名,这里把同名提示直接给到输入框。
+    staticDirHint() {
+      const domain = this.form.domains.map((d) => (d || '').trim()).find((d) => d && !d.startsWith('*.'))
+      return domain || '站点目录名(留空默认用域名)'
     },
 
     openAdd() {
@@ -263,9 +287,12 @@ export default {
       const listeners = this.parseArr(r.listeners).map((l) => ({ port: l.port, ssl: !!l.ssl }))
       const locations = this.parseArr(r.locations).map((l) => ({
         path: l.path || '/',
+        type: l.type === 'static' ? 'static' : 'proxy',
         protocol: l.protocol || 'http',
         upstream_id: l.upstream_id || 0,
         upstream_path: l.upstream_path || '/',
+        root: l.root || '',
+        spa: !!l.spa,
       }))
       const domains = this.parseArr(r.domains)
       this.form = {
@@ -274,7 +301,7 @@ export default {
         domains: domains.length ? domains.slice() : [''],
         listeners: listeners.length ? listeners : [{ port: 80, ssl: false }],
         cert_id: r.cert_id || 0,
-        locations: locations.length ? locations : [{ path: '/', protocol: 'http', upstream_id: 0, upstream_path: '/' }],
+        locations: locations.length ? locations : [blankLocation()],
         http2: !!r.http2,
         ipv6: !!r.ipv6,
         cache: !!r.cache,
@@ -308,10 +335,28 @@ export default {
         seen.add(l.port)
       }
 
-      const locations = this.form.locations.filter((l) => (l.path || '').trim() && Number(l.upstream_id) > 0)
-      if (!locations.length) return this.flashErr('请至少配置一条转发规则并选择上游')
+      const locations = this.form.locations
+        .map((l) => {
+          const type = l.type === 'static' ? 'static' : 'proxy'
+          return {
+            path: (l.path || '').trim(),
+            type,
+            protocol: l.protocol || 'http',
+            upstream_id: Number(l.upstream_id) || 0,
+            upstream_path: (l.upstream_path || '/').trim() || '/',
+            root: (l.root || '').trim().replace(/^\/+|\/+$/g, ''),
+            spa: !!l.spa,
+          }
+        })
+        .filter((l) => l.path && (l.type === 'static' || l.upstream_id > 0))
+      if (!locations.length) return this.flashErr('请至少配置一条转发规则(反向代理规则需选择上游)')
+      const dirRegx = /^[0-9a-zA-Z._-]+(\/[0-9a-zA-Z._-]+)*$/
       for (const l of locations) {
-        if (!/^\//.test(l.path.trim())) return this.flashErr('转发路径需以 / 开头:' + l.path)
+        if (!/^\//.test(l.path)) return this.flashErr('转发路径需以 / 开头:' + l.path)
+        const badSeg = l.root.split('/').some((s) => s === '..' || s === '.')
+        if (l.type === 'static' && l.root && (!dirRegx.test(l.root) || badSeg)) {
+          return this.flashErr('站点目录只允许字母、数字与 . - _ /,且不能用 .. 越出 om_sites:' + l.root)
+        }
       }
 
       if (listeners.some((l) => l.ssl) && !this.form.cert_id) {
@@ -324,12 +369,9 @@ export default {
         domains: JSON.stringify(domains),
         listeners: JSON.stringify(listeners),
         locations: JSON.stringify(
-          locations.map((l) => ({
-            path: l.path.trim(),
-            protocol: l.protocol,
-            upstream_id: Number(l.upstream_id),
-            upstream_path: (l.upstream_path || '/').trim() || '/',
-          }))
+          locations.map((l) => (l.type === 'static'
+            ? { path: l.path, type: 'static', root: l.root, spa: l.spa }
+            : { path: l.path, type: 'proxy', protocol: l.protocol, upstream_id: l.upstream_id, upstream_path: l.upstream_path }))
         ),
         cert_id: this.form.cert_id || 0,
         http2: this.form.http2,

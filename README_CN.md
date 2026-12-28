@@ -123,7 +123,7 @@ docker compose up -d
 1. **名称**:便于识别,如 `example 官网`;
 2. **域名**:添加 `www.example.com`(可多个),这些域名即后续 WAF 的作用对象;
 3. **监听**:勾选 `80`,以及 `443(SSL)`;为 443 **选择第 3 步的证书**;
-4. **路由规则**:一条 `location`,路径 `/` → 关联第 2 步的上游(可设后端协议 http/https、透传路径);
+4. **转发规则**:一条 `location`,选「反向代理」并关联第 2 步的上游(可设后端协议 http/https、透传路径);选「静态站点」则由引擎直接读取 `./om_sites` 下的目录,见下文《托管静态站点》;
 5. 按需开启 **强制 HTTPS(ForceSSL)**、Gzip、缓存、HSTS 等;
 6. 保存。系统会生成 `nginx/conf/sites/<id>.conf` 并 `reload`。
 
@@ -144,6 +144,18 @@ docker compose up -d
 
 > 提示:后续修改站点、证书、策略、规则或绑定,都会自动触发规则重新下发,无需手动同步。
 
+## 📄 托管静态站点
+
+无需为静态页额外跑一个 nginx / caddy:站点的转发规则类型选「静态站点」即可,引擎直接对外提供文件,并且同样经过 WAF 拦截。
+
+1. **挂载**:compose 已预置 `./om_sites:/opt/om/sites`(目录不存在时 `docker compose up -d` 会自动创建);
+2. **建目录 + 放页面**:在后台把规则类型选为「静态站点」并填**站点目录**,保存时会自动建目录。例如域名为 `waf.boyu.site` 的站点,目录留空即默认使用 `waf.boyu.site`,对应宿主机 `./om_sites/waf.boyu.site/`,把 `index.html`、`assets/` 丢进去就能访问;
+3. **单页应用**:勾选「SPA 回落」,未命中的路径会回送到 `/index.html`(Vue/React history 路由需要);不勾选则返回 404;
+4. **路径混用**:同一个站点可以同时有静态与反代规则,例如 `/` 走静态、`/api` 走上游;
+5. **缓存开关**:静态站点的「静态缓存」下发的是浏览器侧 `Cache-Control`(资源 7 天),不是 `proxy_cache`。
+
+> 安全边界:站点目录只能落在 `om_sites` 之下。填写 `..`、绝对路径或其他非法字符会被后台校验拦住,渲染时也会再做一次清洗,不存在越出根目录读取宿主机其他文件的可能。
+
 ## 💾 数据持久化
 
 | 挂载点 | 内容 | 是否必须 |
@@ -151,6 +163,7 @@ docker compose up -d
 | `./om_data` → `/opt/om/data` | SQLite 主库、`config.json`、签发后的证书 PEM | **必须** |
 | `./om_acme` → `/opt/om/acme` | ACME(Let's Encrypt)账号私钥与签发缓存 | **强烈建议**(否则重建容器会重新注册/重签,易触发速率限制) |
 | `./om_logs` → `/opt/om/nginx/logs` | 访问日志 | 默认挂载 |
+| `./om_sites` → `/opt/om/sites` | 静态站点页面根目录(每个站点一层子目录) | 用静态站点时必挂 |
 
 站点 / 上游 / 证书 conf 与 WAF 规则会在**容器启动时自动从 SQLite 重建**,因此无需挂载 `nginx` 目录;**也不要**把宿主机目录挂载覆盖 `/opt/om/nginx/conf`(会遮蔽镜像内的 `nginx.conf` 与 `waf_access.conf`)。
 

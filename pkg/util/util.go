@@ -21,6 +21,7 @@ var (
 	RootDir  = ""
 	DataDir  = ""
 	NginxDir = ""
+	SitesDir = ""
 )
 
 func init() {
@@ -35,6 +36,7 @@ func init() {
 	RootDir = filepath.Dir(ex) + rp
 	DataDir = RootDir + "data" + rp
 	NginxDir = RootDir + "nginx" + rp
+	SitesDir = RootDir + "sites" + rp
 	os.MkdirAll(DataDir, 0644)
 	os.MkdirAll(NginxDir, 0644)
 	// 运行期派生目录:站点/上游/证书 conf 与 WAF 规则目录。
@@ -45,6 +47,9 @@ func init() {
 	os.MkdirAll(filepath.Join(NginxDir, "lua", "om_waf"), 0755)
 	// ACME 账号私钥与签发缓存目录(util.RootDir+"acme")。
 	os.MkdirAll(filepath.Join(RootDir, "acme"), 0755)
+	// 静态站点根目录:容器内由 compose 挂载宿主机 ./om_sites 覆盖,
+	// 每个静态站点占一层子目录,站点目录只允许写相对路径(见 pkg/ngx 的清洗逻辑)。
+	os.MkdirAll(SitesDir, 0755)
 }
 
 const letters = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"

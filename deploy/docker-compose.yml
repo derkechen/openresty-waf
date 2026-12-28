@@ -8,8 +8,9 @@
 #    nginx/lua/om_waf/ 并在 reload 时热加载,无需 MySQL,也无需独立 uusec/waf 容器。
 #  - 容器启动会自动从 SQLite 重建站点/上游/证书 conf 与 WAF 规则,
 #    因此生成文件目录无需挂载(也绝不能挂载覆盖 nginx/conf)。
-#  - 已默认挂载三类数据:om_data(SQLite/证书/config,必须)、om_acme(ACME 账号私钥,
-#    否则重建容器会重新注册并重签证书,易触发 Let's Encrypt 速率限制)、om_logs(访问日志,便于留存排障)。
+#  - 已默认挂载四类数据:om_data(SQLite/证书/config,必须)、om_acme(ACME 账号私钥,
+#    否则重建容器会重新注册并重签证书,易触发 Let's Encrypt 速率限制)、om_logs(访问日志,便于留存排障)、
+#    om_sites(静态站点根目录,站点页放 ./om_sites/<站点目录>/ 即可,后台「转发规则」选「静态站点」)。
 #  - 数据面(80/443)与管理后台(34567)同处一容器,采用 host 网络最省心。
 
 services:
@@ -25,6 +26,7 @@ services:
       - ./om_data:/opt/om/data   # SQLite 控制库、签发后的证书 PEM、config.json
       - ./om_acme:/opt/om/acme   # ACME 账号私钥与签发缓存(务必持久化)
       - ./om_logs:/opt/om/nginx/logs   # 持久化访问日志
+      - ./om_sites:/opt/om/sites       # 静态站点根目录:子目录名 = 后台里填的「站点目录」
     # 若必须用桥接网络,删除上面 network_mode,改用:
     # ports:
     #   - "80:80"

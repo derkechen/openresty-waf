@@ -121,7 +121,7 @@ Sites → Add:
 1. **Name**: e.g. `example site`;
 2. **Domains**: add `www.example.com` (multiple allowed) — these are what WAF will protect;
 3. **Listeners**: enable `80`, and `443 (SSL)`; **select the cert** from step 3 for 443;
-4. **Route**: one `location` mapping path `/` → the upstream from step 2 (set backend protocol http/https and forwarded path);
+4. **Route**: one `location` — choose **Reverse proxy** to map path `/` to the upstream from step 2 (backend protocol http/https and forwarded path), or **Static site** to serve files straight from `./om_sites` (see *Hosting static sites* below);
 5. Optionally enable **Force HTTPS**, Gzip, cache, HSTS;
 6. Save. The system writes `nginx/conf/sites/<id>.conf` and reloads.
 
@@ -142,6 +142,18 @@ On save the system **re-syncs the rules and reloads automatically** (or click "S
 
 > Note: later edits to sites, certs, policies, rules or bindings all re-trigger sync automatically — no manual push needed.
 
+## 📄 Hosting static sites
+
+No extra nginx / caddy container is needed: set the route type to **Static site** and the engine serves the files itself — still behind the WAF.
+
+1. **Mount**: compose already ships `./om_sites:/opt/om/sites` (created automatically by `docker compose up -d`);
+2. **Directory + files**: pick **Static site** and fill in the **site directory**; the folder is created on save. For a site on `waf.boyu.site`, leaving it empty defaults to `waf.boyu.site`, i.e. host path `./om_sites/waf.boyu.site/` — drop `index.html`, `assets/` in there and it is served;
+3. **Single-page apps**: tick **SPA fallback** so unmatched paths return `/index.html` (needed for Vue/React history routing); otherwise 404;
+4. **Mix freely**: one site can have static and proxied routes at the same time, e.g. `/` static and `/api` to an upstream;
+5. **Cache toggle**: for static sites the cache switch emits browser-side `Cache-Control` (7 days for assets), not `proxy_cache`.
+
+> Safety: a site directory is always confined to `om_sites`. `..`, absolute paths and other invalid characters are rejected by the UI and sanitized again at render time, so a site can never reach outside the root.
+
 ## 💾 Persistence
 
 | Mount | Contents | Required |
@@ -149,6 +161,7 @@ On save the system **re-syncs the rules and reloads automatically** (or click "S
 | `./om_data` → `/opt/om/data` | SQLite DB, `config.json`, issued certificate PEM | **Yes** |
 | `./om_acme` → `/opt/om/acme` | ACME (Let's Encrypt) account key & issuance cache | **Strongly recommended** (otherwise every recreate re-registers/re-issues and may hit rate limits) |
 | `./om_logs` → `/opt/om/nginx/logs` | Access logs | Mounted by default |
+| `./om_sites` → `/opt/om/sites` | Static site root (one sub-directory per site) | Required for static sites |
 
 Site / upstream / certificate conf and WAF rules are **rebuilt from SQLite at startup**, so there is no need to mount the `nginx` directory — and you must **not** mount a host path over `/opt/om/nginx/conf` (it would shadow the image's `nginx.conf` and `waf_access.conf`).
 
