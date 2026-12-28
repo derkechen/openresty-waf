@@ -10,6 +10,15 @@ RUN cd frontend/web && npm install
 COPY frontend/web ./frontend/web
 RUN cd frontend/web && npm run build
 
+# ---- lego:ACME 证书签发 CLI(原 OM 安装器随 om.tgz 捆绑,此处显式下载) ----
+FROM alpine:3.21 AS lego
+ARG TARGETARCH
+ENV LEGO_VER=v4.23.0
+RUN apk add --no-cache curl ca-certificates && \
+    curl -sSL "https://github.com/go-acme/lego/releases/download/${LEGO_VER}/lego_${LEGO_VER}_linux_${TARGETARCH}.tar.gz" \
+    | tar xz -C /tmp && \
+    mv /tmp/lego /lego-bin
+
 # ---- 后端:编译 Go(内嵌刚构建好的 dist),CGO 关闭以适配 modernc/sqlite ----
 FROM golang:1.25-alpine AS build
 RUN apk add --no-cache git
@@ -30,6 +39,7 @@ RUN ln -sf /usr/local/openresty/bin/openresty /usr/bin/openresty
 RUN apk add --no-cache libmaxminddb || echo "libmaxminddb unavailable; GeoIP stats disabled"
 WORKDIR /opt/om
 COPY --from=build /out/oms /opt/om/oms
+COPY --from=lego /lego-bin /opt/om/lego
 COPY nginx /opt/om/nginx
 RUN mkdir -p /opt/om/data
 
