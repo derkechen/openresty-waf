@@ -37,7 +37,7 @@
           </tr>
         </tbody>
       </table>
-      <p v-else class="empty">尚无下发记录。请在「站点防护绑定」关联站点与策略,或点击顶栏「全量下发 uuWAF」。</p>
+      <p v-else class="empty">尚无下发记录。请在「站点防护绑定」关联站点与策略(保存后会自动下发);如需强制对齐,可点击顶栏「手动重新下发」。</p>
     </div>
   </div>
 </template>

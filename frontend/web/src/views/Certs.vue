@@ -1,12 +1,6 @@
 <template>
   <div class="certs-page">
     <div class="toolbar">
-      <div class="toolbar-hint">
-        <InfoTip
-          html="证书的唯一来源。ACME 申请支持 HTTP-01 / DNS-01 校验;签发后 OM 直接用于本地引擎站点,纳管独立引擎时才会把 PEM 同步到其证书目录。"
-          label="页面说明"
-        />
-      </div>
       <button class="btn" @click="openAdd">申请 / 上传证书</button>
     </div>
 

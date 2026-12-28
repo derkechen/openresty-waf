@@ -1,12 +1,6 @@
 <template>
   <div class="sites-page">
     <div class="toolbar">
-      <div class="toolbar-hint">
-        <InfoTip
-          html="站点是域名 / 监听 / 反代规则的唯一来源;新增或修改会自动把防护规则重新下发到已绑定的引擎。"
-          label="页面说明"
-        />
-      </div>
       <button class="btn" @click="openAdd">新增站点</button>
     </div>
 

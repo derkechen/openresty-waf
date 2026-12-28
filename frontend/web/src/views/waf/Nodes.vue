@@ -2,7 +2,6 @@
   <Crud
     title="防护引擎"
     add-label="新增引擎"
-    hint="默认使用本地引擎(OM 自身 OpenResty):配置目录 /opt/om/nginx/lua,证书目录与 reload 命令留空即走内置热加载,无需 MySQL。"
     data-key="nodes"
     :columns="columns"
     :fields="fields"

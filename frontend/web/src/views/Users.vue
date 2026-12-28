@@ -2,7 +2,6 @@
   <Crud
     title="用户"
     add-label="新增用户"
-    hint="后台账号。role: 0=管理员,1=普通用户。启用 OTP 后登录需动态口令。"
     :columns="columns"
     :fields="fields"
     :defaults="{ role: 1 }"

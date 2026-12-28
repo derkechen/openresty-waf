@@ -2,7 +2,6 @@
   <Crud
     title="站点防护绑定"
     add-label="新增绑定"
-    hint="把 OM 站点(域名唯一来源)绑定到某节点启用的防护策略。此处不重复录入域名 —— 站点即下拉选项。"
     data-key="bindings"
     :columns="columns"
     :fields="fields"
@@ -26,10 +25,12 @@ export default {
   data() {
     return {
       api,
+      // nameMaps: 把 site_id / node_id / policy_id 映射为可读名称,列表只显名称不显 id。
+      nameMaps: { site: {}, node: {}, policy: {} },
       columns: [
-        { key: 'site_id', label: '站点 #' },
-        { key: 'node_id', label: '节点 #' },
-        { key: 'policy_id', label: '策略 #' },
+        { key: 'site_id', label: '站点', format: (v) => this.nameMaps.site[v] || (v ? '#' + v : '—') },
+        { key: 'node_id', label: '防护节点', format: (v) => this.nameMaps.node[v] || (v ? '#' + v : '—') },
+        { key: 'policy_id', label: '防护策略', format: (v) => this.nameMaps.policy[v] || (v ? '#' + v : '—') },
         { key: 'enabled', label: '启用', type: 'bool' },
       ],
       fields: [
@@ -42,6 +43,16 @@ export default {
   },
   methods: {
     onLoaded(r) {
+      const toMap = (opts) => {
+        const m = {}
+        ;(opts || []).forEach((o) => { m[o.value] = o.label })
+        return m
+      }
+      this.nameMaps = {
+        site: toMap(r && r.site_options),
+        node: toMap(r && r.node_options),
+        policy: toMap(r && r.policy_options),
+      }
       const set = (key, opts) => {
         const f = this.fields.find((x) => x.key === key)
         if (f) f.options = (r && r[opts]) || []

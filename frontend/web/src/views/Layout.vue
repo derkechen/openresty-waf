@@ -29,9 +29,10 @@
 
     <div class="main">
       <div class="topbar">
-        <h1>{{ title }}</h1>
+        <h1>{{ title }}<InfoTip v-if="hint" :html="hint" label="页面说明" /></h1>
         <div class="row">
-          <button class="btn ghost sm" @click="doSync">全量下发 uuWAF</button>
+          <button class="btn ghost sm" @click="doSync">手动重新下发</button>
+          <InfoTip :html="syncHint" label="重新下发说明" />
           <button class="btn ghost sm" @click="logout">退出</button>
         </div>
       </div>
@@ -46,6 +47,7 @@
 <script>
 import { api } from '../api'
 import { auth } from '../api'
+import InfoTip from '../components/InfoTip.vue'
 
 const titles = {
   dashboard: '仪表盘',
@@ -61,13 +63,36 @@ const titles = {
   'waf-bindings': '站点防护绑定',
 }
 
+// hints 是各页面的「页面级说明」文案,统一渲染在顶栏标题后的「?」悬浮提示里。
+const hints = {
+  sites: '站点是域名 / 监听 / 反代规则的唯一来源;新增或修改会自动把防护规则重新下发到已绑定的引擎。',
+  upstreams: 'upstream 定义(后端服务器 / 负载均衡 / 长连接),供站点转发规则引用。保存即写入 OpenResty 并热加载。',
+  certs: '证书的唯一来源。ACME 申请支持 HTTP-01 / DNS-01 校验;签发后 OM 直接用于本地引擎站点,纳管独立引擎时才会把 PEM 同步到其证书目录。',
+  settings: 'OM 全局 OpenResty 配置片段(ssl / gzip / proxy / log 等),保存后自动 reload 生效。',
+  users: '后台账号。role: 0=管理员,1=普通用户。启用 OTP 后登录需动态口令。',
+  'waf-nodes': '默认使用本地引擎(OM 自身 OpenResty):配置目录 /opt/om/nginx/lua,证书目录与 reload 命令留空即走内置热加载,无需 MySQL。',
+  'waf-policies': '策略是防护参数的模板:抗 CC 阈值/窗口/封禁时长生效,配合「规则」里的自定义规则使用。域名不在此处维护,统一在「站点防护绑定」里选择 OM 站点。语义/AI/RASP 等高级引擎属闭源部分,本地引擎不执行。',
+  'waf-rules': '支持两种规则类型:Lua(uuWAF 风格脚本,高级用户)和 DSL(声明式 matcher/action JSON,推荐运维使用)。首启动会自动播种 30+ 条 Lua 参考规则 + 6 条 DSL 示例,默认全部关闭,按需启用。',
+  'waf-bindings': '把 OM 站点(域名唯一来源)绑定到某节点启用的防护策略。此处不重复录入域名 —— 站点即下拉选项。',
+}
+
 export default {
+  components: { InfoTip },
   data() {
-    return { flash: '', flashType: 'ok', timer: null }
+    return {
+      flash: '',
+      flashType: 'ok',
+      timer: null,
+      syncHint:
+        '<b>做什么:</b>把所有启用的 uuWAF 防护节点与后台数据库重新对齐 —— 从当前数据重新渲染并下发:各站点的 <b>CC 防护规则</b>、各策略的<b>自定义规则</b>(Lua / DSL)、规则索引 <code>index.txt</code> 与清单 <code>manifest.json</code>;纳管独立引擎节点时还会同步<b>证书 PEM</b>(本地引擎证书已由 OM 直接落盘)。同时清理已删除项遗留的派生文件,最后触发一次<b>热加载</b>生效。<br><b>何时用:</b>通常<b>不需要</b>手点 —— 站点 / 证书 / 节点 / 策略 / 规则 / 绑定的任何增删改都会自动幂等下发(无变化则跳过)。仅在<b>自动下发失败</b>(后台异步执行,失败只在日志留痕、界面不提示),或你<b>直接改过引擎上的文件</b>后,用它强制重新对齐。',
+    }
   },
   computed: {
     title() {
       return titles[this.$route.name] || 'OpenResty WAF'
+    },
+    hint() {
+      return hints[this.$route.name] || ''
     },
   },
   methods: {
@@ -80,7 +105,7 @@ export default {
     async doSync() {
       try {
         const r = await api.wafSync()
-        this.onFlash({ text: '已触发全量下发:' + JSON.stringify(r.states || r.state || r), type: 'ok' })
+        this.onFlash({ text: '已触发重新下发:' + JSON.stringify(r.states || r.state || r), type: 'ok' })
       } catch (e) {
         this.onFlash({ text: '下发失败:' + e.message, type: 'err' })
       }

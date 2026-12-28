@@ -2,7 +2,6 @@
   <Crud
     title="防护策略"
     add-label="新增策略"
-    hint="策略是防护参数的模板:抗 CC 阈值/窗口/封禁时长生效,配合「规则」里的自定义规则使用。域名不在此处维护,统一在「站点防护绑定」里选择 OM 站点。语义/AI/RASP 等高级引擎属闭源部分,本地引擎不执行。"
     data-key="policies"
     :columns="columns"
     :fields="fields"

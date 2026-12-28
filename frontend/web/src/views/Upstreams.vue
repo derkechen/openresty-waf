@@ -1,12 +1,6 @@
 <template>
   <div class="ups-page">
     <div class="toolbar">
-      <div class="toolbar-hint">
-        <InfoTip
-          html="upstream 定义(后端服务器 / 负载均衡 / 长连接),供站点转发规则引用。保存即写入 OpenResty 并热加载。"
-          label="页面说明"
-        />
-      </div>
       <button class="btn" @click="openAdd">新增上游</button>
     </div>
 

@@ -1,9 +1,6 @@
 <template>
   <div>
     <div class="toolbar">
-      <div class="toolbar-hint">
-        <InfoTip v-if="hint" :html="hint" label="页面说明" />
-      </div>
       <slot name="toolbar" :rows="rows" :refresh="load" />
       <button class="btn" @click="openAdd">{{ addLabel }}</button>
     </div>

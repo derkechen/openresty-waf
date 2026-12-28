@@ -3,7 +3,6 @@
     ref="crud"
     title="自定义规则"
     add-label="新增规则"
-    hint="支持两种规则类型:Lua(uuWAF 风格脚本,高级用户)和 DSL(声明式 matcher/action JSON,推荐运维使用)。首启动会自动播种 30+ 条 Lua 参考规则 + 6 条 DSL 示例,默认全部关闭,按需启用。"
     empty-hint="当前列表为空。如果从未启动过服务,首启动会自动播种参考规则到「默认策略」下;若已有其它策略但未看到它们,请确认「默认策略」是否存在,或直接从右上「新增规则」创建。"
     data-key="rules"
     :columns="columns"
@@ -185,7 +184,7 @@ function summarizeRule(r) {
 }
 
 export default {
-  components: Crud,
+  components: { Crud },
   emits: ['flash'],
   data() {
     return {
