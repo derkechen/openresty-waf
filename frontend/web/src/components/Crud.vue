@@ -59,7 +59,7 @@
                 <input type="checkbox" v-model="form[f.key]" style="width: auto" /> {{ form[f.key] ? '已启用' : '未启用' }}
               </label>
 
-              <div v-else-if="f.type === 'textarea'" class="ta-wrap">
+              <div v-else-if="f.type === 'textarea'" class="ta-wrap" :class="{ 'ta-short': f.rows }">
                 <div v-if="resolveTemplates(f).length" class="ta-tools">
                   <span class="muted">快速插入模板:</span>
                   <button
@@ -70,7 +70,7 @@
                     @click="applyTemplate(f, t)"
                   >{{ t.label }}</button>
                 </div>
-                <textarea v-model="form[f.key]" :placeholder="placeholderFor(f)" spellcheck="false"></textarea>
+                <textarea v-model="form[f.key]" :rows="f.rows" :placeholder="placeholderFor(f)" spellcheck="false"></textarea>
               </div>
 
               <input v-else-if="f.type === 'number'" type="number" v-model.number="form[f.key]" :placeholder="f.placeholder || ''" />
@@ -244,6 +244,8 @@ export default {
 
 <style scoped>
 .ta-wrap textarea { min-height: 220px; }
+/* 字段声明了 rows 就按行数取高(如「说明」给 2 行),不再套代码编辑器的 220px 最小高度;仍允许手动往下拉 */
+.ta-wrap.ta-short textarea { min-height: 0; resize: vertical; }
 .ta-tools { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; font-size: 12px; color: var(--muted); flex-wrap: wrap; }
 .ta-tools .chip { border: 1px dashed var(--line); background: #f8fafc; border-radius: 999px; padding: 3px 10px; cursor: pointer; font-size: 12px; }
 .ta-tools .chip:hover { border-color: var(--primary); color: var(--primary); }

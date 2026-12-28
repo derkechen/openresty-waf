@@ -242,6 +242,7 @@ export default {
           label: '说明',
           type: 'textarea',
           section: '基本信息',
+          rows: 2,
           placeholder: '一句话说明这条规则拦截什么、为何启用',
           help: '列表默认展示该说明(替代原始规则内容)。留空时列表会自动从规则内容生成一句摘要。',
         },
