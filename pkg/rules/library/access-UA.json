@@ -1,7 +1,7 @@
 {
   "category": "access",
-  "content": "-- 本引擎当前 access 阶段只区分 return RULE_BLOCK 与放行,\n-- 该规则示例保留,若要真正的 allow 短路可在 waf.lua 里扩展 RULE_ALLOW。\nlocal ua = waf.toLower((waf.getVar and waf.getVar(\"http_user_agent\")) or \"\")\nlocal seo = { \"googlebot\", \"bingbot\", \"baiduspider\", \"yandexbot\", \"sogou\", \"360spider\", \"bytespider\" }\nif waf.pmMatch(ua, seo) then\n    return false  -- 明确放行\nend\nreturn false\n",
-  "description": "对命中其它规则的 IP,若是主流搜索引擎 UA 则直接放行(放在其它拦截规则之后使用效果有限,更建议改造为 return waf.RULE_ALLOW 时再启用)。",
+  "content": "-- 搜索引擎爬虫 UA 白名单:命中主流爬虫 UA 时 return RULE_ALLOW, 直接放行并短路其后执行的拦截规则。\n-- 注意: (1) 引擎按规则文件名顺序执行, id 更小的拦截规则会先命中, 本规则只能放行其后的规则; (2) UA 可被伪造, 除非确有 SEO 需求否则请保持 enabled=false。\nlocal ua = waf.toLower((waf.getVar and waf.getVar(\"http_user_agent\")) or \"\")\nlocal seo = { \"googlebot\", \"bingbot\", \"baiduspider\", \"yandexbot\", \"sogou\", \"360spider\", \"bytespider\" }\nif waf.pmMatch(ua, seo) then\n    return waf.RULE_ALLOW\nend\nreturn false\n",
+  "description": "对主流搜索引擎爬虫 UA 直接放行(短路其后的拦截规则)。因引擎按规则文件名顺序执行、且 UA 可被伪造, 该白名单只能放行排在本规则之后的规则, 启用前请确认不会因此绕过关键防护; 纯内容站按需开启。",
   "enabled": false,
   "level": "low",
   "name": "[访问控制] 搜索引擎 UA 白名单",

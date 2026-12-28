@@ -1,7 +1,7 @@
 {
   "category": "protocol",
   "content": "local host = waf.host or \"\"\nif host == \"\" then return false end\nlocal bad = { \" \", \"\\r\", \"\\n\", \"@\", \"\u003c\", \"\u003e\", \"/\", \"\\\\\", \"\\\"\", \"'\" }\nif waf.pmMatch(host, bad) then\n    return waf.RULE_BLOCK, \"Host 头异常字符\"\nend\nreturn false\n",
-  "description": "Host 头中出现空格、CRLF、@、\u003c、\u003e、/ 等非域名字符视为 Host 头注入尝试。",
+  "description": "Host 头中出现空格、CRLF、@、\u003c、\u003e、/ 等非域名字符视为 Host 头注入尝试。注意: 在按域名绑定的部署下本规则通常触发不到 —— 含非法字符的 Host 会被 nginx 在请求解析阶段直接返回 400, 到不了 access 阶段; 而能进到这里的请求又已被自动注入的站点限域 guard 限定为合法绑定域名。保留用于反代到 catch-all/默认站点时的纵深防御。",
   "enabled": false,
   "level": "medium",
   "name": "[协议] Host 头攻击检测",
