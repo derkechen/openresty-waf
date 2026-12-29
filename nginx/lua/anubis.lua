@@ -199,11 +199,20 @@ local function ua_exempt(ua, list)
     if not ua or ua == "" then return false end
     for _, pat in ipairs(list or {}) do
         if not __bad_pat[pat] then
-            local m, err = ngx.re.find(ua, pat, "ioj", 1, true)
-            if err then
+            -- pcall 在这里是**硬要求**,不是保险: waf.run() 有意不包 pcall(否则 ctx.block
+            -- 的 ngx.exit 无法终止请求), 所以本函数一旦 raise 就是整站 500。一条写错的
+            -- 豁免正则绝不该把站点干掉。
+            -- 注意 ngx.re.find 的第 4 参 ctx 必须是 table(内部取 ctx.pos), 传数字会让
+            -- resty.core.regex 直接 raise; 第 5 参 nth 是捕获组序号(number), 不是布尔。
+            local ok, from, _, err = pcall(ngx.re.find, ua, pat, "io")
+            if not ok then
+                -- 此时 from 是 Lua 错误信息
+                __bad_pat[pat] = true
+                ngx_log(ngx_WARN, "[anubis] exempt_ua pattern unusable: ", pat, ": ", tostring(from))
+            elseif err then
                 __bad_pat[pat] = true
                 ngx_log(ngx_WARN, "[anubis] invalid exempt_ua pattern ", pat, ": ", err)
-            elseif m then
+            elseif from then
                 return true
             end
         end
@@ -222,10 +231,16 @@ end
 -- 命中了哪条策略规则。source 不拼这里 —— waf.lua 已经拿 ctx._current_source 作为
 -- 事件的 rule 字段入库,重复拼只会把 512 字节额度占满。
 local function detail_of(res, kind, site_id)
+    -- res.header 的键是**小写**的(与 ngx.resp.get_headers() 同源)。写成 "X-Anubis-Rule"
+    -- 会静默取到 nil,事件 detail 就退化成 "observe#1://" —— 富化信息全丢但不报错,
+    -- 是最难发现的一类 bug。故两个大小写形式都试。
     local h = res and res.header or {}
+    local function hdr(name)
+        return h[name] or h[name:lower()] or ""
+    end
     local d = kind .. "#" .. tostring(site_id or 0) .. ":"
-        .. tostring(h["X-Anubis-Rule"] or "") .. "/"
-        .. tostring(h["X-Anubis-Action"] or "") .. "/" .. tostring(h["X-Anubis-Status"] or "")
+        .. hdr("X-Anubis-Rule") .. "/"
+        .. hdr("X-Anubis-Action") .. "/" .. hdr("X-Anubis-Status")
     if #d > 512 then d = d:sub(1, 512) end
     return d
 end

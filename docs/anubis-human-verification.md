@@ -541,15 +541,37 @@ openresty -V 2>&1 | grep -o http_gunzip_module   # 官方 openresty 发行包默
 
 | 方案 | 做法 | 适用 |
 |---|---|---|
-| 主方案 | `proxy_set_header Accept-Encoding "gzip"` + `gunzip on` | 镜像含 gunzip 模块（预期如此） |
-| Plan B | Lua + FFI zlib 自行解压（不依赖 gunzip） | gunzip 缺失但不愿接受随机 DENY |
-| Plan C | `Accept-Encoding ""` + `proxy_intercept_errors on; error_page 403 = @anubis_page_retry;` 重试 2 次 | 以上均不可行；失败率 1/64³ ≈ 1/26 万，且仅影响挑战页首次渲染 |
+| 主方案 | `proxy_set_header Accept-Encoding "gzip"` + `gunzip on` | ~~镜像含 gunzip 模块（预期如此）~~ **L2 实测不成立：`gunzip` 对子请求无效，见下方纠正** |
+| Plan B | Lua + FFI zlib 自行解压（不依赖 gunzip） | **← 实际采用**；gunzip 缺失或不愿接受随机 DENY |
+| Plan C | `Accept-Encoding ""` + `proxy_intercept_errors on; error_page 403 = @anubis_page_retry;` 重试 2 次 | 不可行（见下：与压缩开关同谓词，必然触发随机 DENY） |
 
 > **G1b 已定案（写在前面，免得下轮重新验证）**：在真机容器（`openresty-waf`）实测
-> `openresty -V` 含 `--with-http_gunzip_module` → **采用主方案**，Plan B / Plan C 未启用。
+> `openresty -V` 含 `--with-http_gunzip_module` → 模块存在。
 > 同时实测：`/usr/lib/libz.so.1` 存在且 `ffi.load("/usr/lib/libz.so.1")` 成功，但
-> **`ffi.load("z")` 失败**（镜像无 `libz.so` 这个名字）→ 将来若改走 Plan B，
-> zlib 候选路径必须写**绝对路径列表**，不得用裸名 `"z"`。原始输出见 `test/anubis-local-result.md` §二。
+> **`ffi.load("z")` 失败**（镜像无 `libz.so` 这个名字）→ zlib 候选路径必须写
+> **绝对路径列表**，不得用裸名 `"z"`。原始输出见 `test/anubis-local-result.md` §二。
+
+> **⚠ L2 实测推翻主方案前提（已按 Plan B 落地）**：模块在，但 **`gunzip on` 对
+> `ngx.location.capture` 发起的子请求不生效** —— 子请求拿回的 body 首四字节实测恒为
+> `1f 8b 08 00`，`gunzip -c` 可解出 7078 字节明文。所以本功能**真正在解压的是 Lua 侧的
+> FFI zlib（Plan B）**，`gunzip on` 只是对外部真实请求的无害兜底，不能作为依赖。
+> 隔离验证（容器内 `luajit`）：`load /usr/lib/libz.so.1 → OK`、`zlibVersion = 1.4`、
+> `sizeof(om_z_stream) = 112`、`inflateInit2_(15+16) → 0`、`inflate(Z_FINISH) → 1`。
+>
+> **Plan C 被源码判死，不得回退到它**：`_ref_anubis/lib/http.go:311`（1/64 随机 DENY 门）
+> 与 `_ref_anubis/internal/gzip.go:47`（压缩开关）用的是**完全相同的谓词**
+> `strings.Contains(r.Header.Get("Accept-Encoding"), "gzip")` —— 不存在「既能避开随机 DENY、
+> 又能让响应不压缩」的头取值，二者互斥。
+>
+> **两条新增的 Anubis 运行时契约（原稿未记载，实现必须遵守）**：
+> 1. **挑战页本身以 401 呈现**（不是 200）：直连 Anubis `:8923/` 与经 nginx 的
+>    `/.within.website/?redir=` 都返回 `401 + 完整挑战 HTML`。改写层若只认 200，整张挑战页
+>    会落进透传分支 —— gzip 不解、模板不套。故可改写集合是 `{200, status_codes.CHALLENGE}`，
+>    而 `403`（DENY）仍原样透传。
+> 2. **降级路径也必须解压**。透传分支若把子请求强行要来的 gzip 连同 `Content-Encoding: gzip`
+>    一起转给「没声明能收 gzip」的客户端，对方拿到的是解不开的字节流：不白屏，但挑战同样不可解，
+>    等于降级失效。因此 `passthrough()` 内同样先本地解压、成功则摘掉 `Content-Encoding`，
+>    只有真解不动时才连同原头一起透传。
 
 **为何新增 `/.om-challenge/` 前缀而不是复用 `/.within.website/`**：后者必须原样直通 Anubis 以提供 JS/wasm/图片与 `pass-challenge` API，一旦介入改写就会破坏 PoW；新前缀让“要改写的页面”与“必须直通的资源”在 location 层就分家，`page_rewrite=off` 时无任何入口引用它 → 回滚干净。
 

@@ -246,8 +246,18 @@ end
 -- 输出
 -- ============================================================================
 
+-- ngx.location.capture 返回的 res.header 键是**小写**的(与 ngx.resp.get_headers()
+-- 同源)。写成 "Set-Cookie" / "Location" 会静默取到 nil —— 对改写层是致命的:
+--   Set-Cookie 丢 → Anubis 判定客户端无 Cookie 能力 → 挑战永不可解;
+--   Location 丢   → pass-challenge 的两跳闭环断开 → 挑战死循环。
+-- 而且它不报错,只是安静地什么都不做。故统一走大小写无关取值。
+local function hdr(h, name)
+    if not h then return nil end
+    return h[name] or h[name:lower()]
+end
+
 local function forward_cookies(res)
-    local sc = res and res.header and res.header["Set-Cookie"]
+    local sc = res and res.header and hdr(res.header, "Set-Cookie")
     if not sc then return end
     -- Anubis 在挑战页响应里下发 TestCookieName;丢了会被判定为"无 Cookie 能力"而永不可解。
     -- 包一层 pcall:响应头已经发出时给 ngx.header 赋值会抛错,而"页面还能打开"比
@@ -268,13 +278,34 @@ local function passthrough(res)
         return ngx.redirect(NATIVE_URI .. (ngx.var.args and "?" .. ngx.var.args or ""), 307)
     end
     local h = res.header or {}
-    if h["Content-Type"] then ngx.header["Content-Type"] = h["Content-Type"] end
-    if h["Content-Encoding"] then ngx.header["Content-Encoding"] = h["Content-Encoding"] end
-    if h["Vary"] then ngx.header["Vary"] = h["Vary"] end
+    local ct = hdr(h, "Content-Type")
+    if ct then ngx.header["Content-Type"] = ct end
+    local vy = hdr(h, "Vary")
+    if vy then ngx.header["Vary"] = vy end
     forward_cookies(res)
     ngx.header["Cache-Control"] = "no-store"
     ngx.status = tonumber(res.status) or 200
-    if res.body and res.body ~= "" then ngx.print(res.body) end
+    local body = res.body
+    -- 降级也必须能读。/__anubis_page 是强行带 `Accept-Encoding: gzip` 去取页的(为绕开
+    -- Anubis 那个同谓词的 1/64 随机 DENY),所以 res.body 常是压缩流;而真实客户端可能
+    -- 压根没声明能收 gzip。把 Content-Encoding 原样转发给它,客户端拿到的是解不开的字节流
+    -- —— 不白屏但并不比白屏可用。既然本模块已带 FFI zlib,降级路径同样先解掉再摘头;
+    -- 只有真解不动时,才连同 Content-Encoding 一起原样透传(那种客户端自己能解)。
+    if body and body ~= "" and is_gzip(body) then
+        local plain, err = gunzip(body)
+        if plain then
+            body = plain
+            ngx.header["Content-Encoding"] = nil
+        else
+            warn_once("gunzip", "passthrough keeps gzip: " .. tostring(err))
+            local ce = hdr(h, "Content-Encoding")
+            if ce then ngx.header["Content-Encoding"] = ce end
+        end
+    else
+        local ce = hdr(h, "Content-Encoding")
+        if ce then ngx.header["Content-Encoding"] = ce end
+    end
+    if body and body ~= "" then ngx.print(body) end
     return ngx.exit(ngx.status)
 end
 
@@ -475,14 +506,26 @@ function _M.main()
     local st = tonumber(res.status) or 0
     if st >= 300 and st < 400 then
         -- 必须透传:这是 redir 闭环的一跳,吞掉就是挑战死循环。仅在同源前提下放行。
-        local loc = res.header and res.header["Location"]
+        local loc = res.header and hdr(res.header, "Location")
         if loc and loc ~= "" and same_origin(loc) then
             return ngx.redirect(loc, st)
         end
+        warn_once("loc", "dropped non-same-origin Location: " .. tostring(loc):sub(1, 256))
         return passthrough(res)
     end
-    if st ~= 200 or not res.body or res.body == "" then
-        -- DENY / 错误页不在定制范围(v1),原样交给 Anubis 自己的呈现。
+    if not res.body or res.body == "" then
+        -- 每条 passthrough 都必须留下原因:定制静默失效是本项目最难查的一类问题,
+        -- 光看客户端响应分不出「没页可用」和「改写报错」。
+        warn_once("body", "upstream returned status=" .. st .. " with empty body")
+        return passthrough(res)
+    end
+    -- 关键实测结论:Anubis 在 subrequest 模式下**用 401 呈现挑战页本身**
+    -- (直连 `/.within.website/?redir=` 返回 401 且 HTML 完整)。若只认 200,
+    -- 挑战页会整体落进 passthrough —— gzip 不解、模板不套,客户端拿到裸 gzip 流。
+    -- 所以 200 与 status_codes.CHALLENGE(401) 都算「可改写的挑战页」;
+    -- 403 才是 DENY,不在 v1 定制范围,原样透传。
+    if st ~= 200 and st ~= 401 then
+        warn_once("status", "unrewritable upstream status=" .. st)
         return passthrough(res)
     end
 
@@ -502,10 +545,17 @@ function _M.main()
         return pick_page(load_index())
     end)
     if not ok then
-        warn_once("select", tostring(page))
+        warn_once("select", "error: " .. tostring(page))
         return passthrough(res)
     end
-    if not page then return passthrough(res) end
+    if not page then
+        -- 后台没建过页时的正常路径,但仍要说清楚:否则排障时无法区分
+        -- 「没页」与「有页但解析失败」。
+        warn_once("select", "no usable page (site_id="
+            .. tostring(ngx.var.om_site_id) .. ", rewrite="
+            .. tostring((load_index() or {}).rewrite) .. ")")
+        return passthrough(res)
+    end
 
     -- 改写两个函数是纯字符串运算(不含 ngx.exit / ngx.redirect),因此可以安全 pcall。
     -- 不包的话,一个预料外的报错(比如用户模板里塞了超长串导致内存错)会直接 500,
