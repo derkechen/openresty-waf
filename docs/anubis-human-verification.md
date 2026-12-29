@@ -628,6 +628,15 @@ func SetAnubis(fn func() error) { anubisFn = fn }
 - reload 成功后调用 `anubisFn()`；其错误与 `reloadErr` 同等处理（`newState.Result="error"` + `Error` 落库）。
 - 指纹未变的早退分支（`state.Fingerprint == fp && state.Result == "ok"`）**也必须调 `anubisFn()`**——因为 `Ensure` 自身幂等，这样进程被外部 kill 后任意一次触发都能自愈。
 - **实测纠正（I-28，P0）**：上面这条补丁只盖住了**进程层**，没盖住**文件层**。`nginx/conf` 与 `nginx/lua/om_waf` 烘在**镜像层**（`deploy/Dockerfile` 的 `COPY nginx /opt/om/nginx`），而 `waf_sync_state` 存在 `om_data` 卷的 `data.db` 里、**跨重建存活** ⇒ 换新镜像后「指纹匹配 + `result=ok`」完全不代表磁盘上就是这套内容（实测：28 条规则 + `human-1.lua` 归零、`anubis.conf` 退回 `down` 版致入口 502，`enforce` 下因 fail-open 而**静默放行**）。已改为：早退前用 `hasDeployDrift(files, targets)` 逐文件把渲染结果与磁盘字节比对，有漂移就不早退、照常下发；落点收敛为 `deployTargets`/`nodeTargets`/`pick`，并由 `pkg/waf/sync_test.go` 锁死（篡改磁盘内容后必须收敛回渲染版）。**验收姿势**见 §12.3 用例 19b 与 runbook §5.8 的只读探针 `anubis-l2-drift.sh`。
+- **已现场验收（I-28 闭环）**：升到含修复的镜像后执行 `docker compose up -d --force-recreate`（保留
+  `om_data` 卷），**全程不改配置、不调 forcesync**，等一个启动周期后只跑只读探针：
+  `PASS=5 FAIL=0 / DRIFT_CLEAN`。决定性读数是 `mtime-start=1s` —— `anubis.conf` 是本次 boot 后 1 秒
+  被写入的，即 `RebuildAll` 当场发现磁盘与渲染内容不一致并重新下发；同时 `upstream` 回到第 3 行
+  （渲染版，出厂版在第 9 行）、`down=0`、`om_waf/rules` 计 30 个文件。而旧镜像同姿势下是
+  `line 9 + count=0`，必须靠应急口子人工收敛。行为面同步取证：28 条安全集在新容器上 baseline
+  两条 **200**、10 条载荷全 **403**（归因 `custom-1-*` 命中 38 次）—— 证明不只是“文件回来了”，
+  而是“规则真的还在拦”；A/B/C `PASS=18 FAIL=0 SKIP=7`、D 组 `PASS=29 FAIL=0 SKIP=2`、
+  I-21 专项 `PASS=8 FAIL=0` 均与旧镜像基线同值，无退化。
 
 ### 7.3 `pkg/waf/events.go`
 
@@ -976,7 +985,7 @@ D:\java\Git\usr\bin\ssh.exe -o StrictHostKeyChecking=no root@123.57.29.141 "tr -
 |---|---|---|
 | 17 | **实时生效** | 记录 `pgrep -a openresty`/`pgrep -a anubis` → `PUT /anubis/page` 改 `title`+`css` → 轮询取页（100ms 间隔）→ **≤ `page_cache_ttl`+0.5s** 出现新内容，且两 PID 全程不变 |
 | 18 | **定制后仍可用** | 用例 7 在定制生效后**重跑一次仍 PASS**；响应头含 `Set-Cookie` 与 `Cache-Control: no-store`；DOM 含 `anubis_challenge` |
-| 19 | **持久化（容器）—— 实测后拆成双腿** | **19a `restart`**：已实测 12 条 PASS（报告 §6.9）。**19b `recreate`**（实测后新增的必跑项）：换新镜像 `up -d --force-recreate` 后**先只读断言、不改任何配置** —— 规则文件递归计数、`anubis.conf` 的 `upstream` 行号（3=渲染版 / 9=镜像出厂版）、入口非 5xx，期望 `DRIFT_CLEAN`。原稿只有 restart 一条腿，而 `restart` **不重置可写层**，对镜像层漂移结构性失明 —— 正是这个缺口让 I-28 那条 P0 从绿灯里漏过去（根因与修法见 §7.2 的实测纠正） |
+| 19 | **持久化（容器）—— 实测后拆成双腿，现两腿均已过** | **19a `restart`**：已实测 12 条 PASS（报告 §6.9）。**19b `recreate`（实测后新增的必跑项）—— 已实测通过**：升到含 I-28 修复的镜像后 `up -d --force-recreate`，**不改配置、不调 forcesync**，只跑只读探针 `anubis-l2-drift.sh` → `PASS=5 FAIL=0 / DRIFT_CLEAN`，关键读数 `mtime-start=1s`、`upstream` 在第 3 行、`rules=30`；同镜像上 D 组 17–26 另复跑得 `PASS=29 FAIL=0 SKIP=2`（anubis PID 268 → 268 不变）。旧镜像同姿势下是 `line 9 + count=0` 需人工收敛 —— 对比即修复生效的直接证据。原稿只有 restart 一条腿，而 `restart` **不重置可写层**，对镜像层漂移结构性失明 —— 正是这个缺口让 I-28 那条 P0 从绿灯里漏过去（根因与修法见 §7.2 的实测纠正） |
 | 20 | **持久化（误删还原）** | `rm -rf /opt/om/data/human/pages` → ≤60s（cron 一轮）磁盘自动还原为 DB 内容 |
 | 21 | 非法模板不白屏 | 存一个不可解析的 `custom` 模板 → 挑战页仍打开（原样输出），error.log 有 `[challenge_page] fallback`，无 500 |
 | 22 | `page_sync=disk` 语义 | 手改磁盘 HTML → 生效；后台保存 → **不覆盖**磁盘（断言文件 mtime 不变）；切回 `db` → 立即重盖 |
