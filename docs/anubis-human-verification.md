@@ -1192,7 +1192,7 @@ docs/
 | 测试规范 | `test/anubis-test-spec.md` | **已落盘**（环境矩阵 / 门禁 G1 / L0–L1 清单 / 29 条 L2 用例 / 报告与改进计划格式） |
 | 测试脚本 | `test/scripts/anubis-*.{sh,py,lua}` + `test/fixtures/anubis-page.html` | **已全部落盘**（P4）：env-check / run-g1 / setup / verify / page-verify / teardown / rewrite-test.lua / config-audit.py + 基线 fixture；实测过程中还长出 `anubis-l2-*` 取证/回归套件（§5 只点名其中 19 项主力工装，**不是完整清单**：磁盘实测 57 个 `anubis-*` / 目录共 60 个文件，全量以 `ls test/scripts/` 为准） |
 | 本地结果 | `test/anubis-local-result.md` | **已产出**（L0 全绿 97 PASS/0 FAIL + G1b 原始输出 + 68/0 离线断言 + 偏差清单；§九 补上性能用例的本地视角与作废判据） |
-| **测试报告** | `test/anubis-test-report.md` | 已产出（固定结构见 §12.4）；**L2 已全部执行**：observe / enforce / D 组专项 / 用例 19 / 性能 27–29 均已回填实测值（§6.1、§6.7、§6.9、§6.10），早先被推翻的冒烟值已在 §6.10.1 显式作废；用例 7b 的挑战页实拍图已补做归档（§6.7） |
-| **改进计划** | `test/anubis-improvement.md` | 已产出（分级规则见 §12.4）；P0/P1 本轮已关，P3 调参项**有意不在无数据时改默认值**；L2 又长出 I-19~I-24 与 T-6（含证据归档、测试工装与 API 契约不一致三类流程缺陷） |
-| 代码 | §十一 表内文件 | **P0→P4 全部落地**（本地 `go vet` / `go build` / `go test ./pkg/...` 全绿，97 PASS / 0 FAIL） |
-| 面向用户 | `README_CN.md`、`PUBLISH.md` | **已产出**（P4，§9.3 两节：人机验证 + 定制挑战页；`README.md` 同步英文镜像） |
+| **测试报告** | `test/anubis-test-report.md` | 已产出（固定结构见 §12.4）；**L2 已全部执行**：observe / enforce / D 组专项 / 用例 19 / 性能 27–29 均已回填实测值（§6.1、§6.7、§6.9、§6.10、§6.11），早先被推翻的冒烟值已在 §6.10.1 显式作废；用例 7b 的挑战页实拍图已补做归档（§6.7） |
+| **改进计划** | `test/anubis-improvement.md` | 已产出（分级规则见 §12.4）；P0/P1 本轮已关，P3 调参项**有意不在无数据时改默认值**；L2 又长出 I-19~I-25 与 T-6（含证据归档、测试工装、API 契约不一致三类流程缺陷，以及一条同族硬编码未收敛） |
+| 代码 | §十一 表内文件 | **P0→P4 全部落地**。证据口径见 runbook §十一：`GOOS=linux GOARCH=amd64` 下 `go vet ./...` 与 `go build ./...` 均 exit 0；单测**不是**在开发机跑的（工具链已退化成 `windows/386`，而 `modernc.org/sqlite` 不支持 386，原生 `go test` 根本编译不过），而是交叉编译成测试二进制拿到靶机实跑：**97 PASS / 0 FAIL / 0 BROKEN** |
+| 面向用户 | `README_CN.md`、`README.md`（**两者入库**）；`PUBLISH.md`（**不入库**：`.gitignore` L16 `/PUBLISH.md`） | **已产出**（P4，§9.3 两节：人机验证 + 定制挑战页；`README.md` 同步英文镜像）。发布相关流程内容只在实施者工作树，克隆者看不到，别把它当仓库内文档引用 |
