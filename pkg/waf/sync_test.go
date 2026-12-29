@@ -1,6 +1,8 @@
 package waf
 
 import (
+	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -42,9 +44,9 @@ func TestRenderDeterminismAndFingerprint(t *testing.T) {
 		siteSet[s] = struct{}{}
 	}
 
-	f1 := Render(node, bindings, siteSet, sites, certs, policies, rules)
+	f1 := Render(node, bindings, siteSet, sites, certs, policies, rules, db.AnubisConfig{})
 	fp1 := Fingerprint(f1)
-	f2 := Render(node, bindings, siteSet, sites, certs, policies, rules)
+	f2 := Render(node, bindings, siteSet, sites, certs, policies, rules, db.AnubisConfig{})
 	fp2 := Fingerprint(f2)
 
 	if fp1 != fp2 {
@@ -62,7 +64,7 @@ func TestRenderClassifiesFiles(t *testing.T) {
 		siteSet[s] = struct{}{}
 	}
 
-	files := Render(node, bindings, siteSet, sites, certs, policies, rules)
+	files := Render(node, bindings, siteSet, sites, certs, policies, rules, db.AnubisConfig{})
 
 	var hasManifest, hasCC, hasCustom, hasCrt, hasKey bool
 	for _, f := range files {
@@ -96,7 +98,7 @@ func TestBindingDisabledIsSkipped(t *testing.T) {
 		siteSet[s] = struct{}{}
 	}
 
-	files := Render(node, bindings, siteSet, sites, certs, policies, rules)
+	files := Render(node, bindings, siteSet, sites, certs, policies, rules, db.AnubisConfig{})
 	for _, f := range files {
 		if f.Rel == "om_waf/manifest.json" {
 			// manifest 仍生成,但站点数为 0。
@@ -131,7 +133,7 @@ func TestIndexDedup(t *testing.T) {
 	for _, s := range sites {
 		siteSet[s] = struct{}{}
 	}
-	files := Render(node, bindings, siteSet, sites, certs, policies, rules)
+	files := Render(node, bindings, siteSet, sites, certs, policies, rules, db.AnubisConfig{})
 
 	var index string
 	seen := map[string]int{}
@@ -168,7 +170,7 @@ func TestCustomRuleHostScoped(t *testing.T) {
 	for _, s := range sites {
 		siteSet[s] = struct{}{}
 	}
-	files := Render(node, bindings, siteSet, sites, certs, policies, rules)
+	files := Render(node, bindings, siteSet, sites, certs, policies, rules, db.AnubisConfig{})
 
 	var custom string
 	for _, f := range files {
@@ -194,4 +196,216 @@ func TestCustomRuleHostScoped(t *testing.T) {
 // 确保时间字段存在不会破坏结构编译(哨兵)。
 func TestModelCompiles(t *testing.T) {
 	_ = db.WafSyncState{NodeId: 1, SyncedAt: time.Now()}
+}
+
+// --- 人机验证(Anubis)与同步链路的集成断言(方案 §12.2 L0) ---
+
+func anubisEnabledCfg() db.AnubisConfig {
+	return db.AnubisConfig{Enabled: true, Managed: "managed",
+		DefaultDifficulty: 4, DefaultAlgorithm: "fast",
+		PageRewrite: "native", PageSync: "db", RequireHttps: true, FailOpen: true}
+}
+
+// TestRenderChallengeFingerprintLifecycle 校验 challenge_mode 开关会改变指纹(必须
+// 触发 reload 让 worker 重加载规则),而切回 off 后 human-*.lua 与其 index.txt 行
+// 必须彻底消失 —— 残留会让站点继续挑人(回滚失效)。
+func TestRenderChallengeFingerprintLifecycle(t *testing.T) {
+	node, bindings, sites, certs, policies, rules := sampleState()
+	siteSet := map[db.Site]struct{}{}
+	for _, s := range sites {
+		siteSet[s] = struct{}{}
+	}
+	off := policies[3]
+	off.ChallengeMode = "off"
+	policies[3] = off
+
+	on := anubisEnabledCfg()
+	fOff := Fingerprint(Render(node, bindings, siteSet, sites, certs, policies, rules, on))
+
+	enf := off
+	enf.ChallengeMode = "enforce"
+	policies[3] = enf
+	filesEnf := Render(node, bindings, siteSet, sites, certs, policies, rules, on)
+	fEnf := Fingerprint(filesEnf)
+	if fOff == fEnf {
+		t.Fatal("challenge_mode off→enforce must change fingerprint")
+	}
+
+	var index string
+	human := ""
+	var policyYaml, upstreamConf string
+	for _, f := range filesEnf {
+		switch f.Rel {
+		case "om_waf/index.txt":
+			index = string(f.Data)
+		case "om_waf/rules/human-5.lua":
+			human = string(f.Data)
+		case "policy.yaml":
+			if !f.Anubis {
+				t.Fatal("policy.yaml must target the anubis dir")
+			}
+			policyYaml = string(f.Data)
+		case "anubis.conf":
+			if !f.Nginx {
+				t.Fatal("anubis.conf must target the nginx conf dir")
+			}
+			upstreamConf = string(f.Data)
+		}
+	}
+	if human == "" {
+		t.Fatal("enforce must render human-5.lua")
+	}
+	if !strings.Contains(index, "om_waf/rules/human-5.lua") {
+		t.Fatalf("index.txt must list the human rule:\n%s", index)
+	}
+	// 执行次序依赖字母序:cc- < custom- < human-。这里断言实际行序而非文件名。
+	lines := strings.Fields(index)
+	var ccIdx, customIdx, humanIdx = -1, -1, -1
+	for i, l := range lines {
+		switch {
+		case strings.HasPrefix(l, "cc-") || strings.Contains(l, "/cc-"):
+			ccIdx = i
+		case strings.Contains(l, "/custom-"):
+			customIdx = i
+		case strings.Contains(l, "/human-"):
+			humanIdx = i
+		}
+	}
+	if !(ccIdx >= 0 && customIdx >= 0 && humanIdx > customIdx && customIdx > ccIdx) {
+		t.Fatalf("index.txt order must be cc < custom < human: %v", lines)
+	}
+	if !strings.Contains(policyYaml, "om-challenge-site-5") {
+		t.Fatalf("policy.yaml must carry the site CEL rule:\n%s", policyYaml)
+	}
+	if !strings.Contains(upstreamConf, "upstream anubis_backend") {
+		t.Fatalf("anubis.conf must define the upstream:\n%s", upstreamConf)
+	}
+	if strings.Contains(upstreamConf, "down") {
+		t.Fatalf("enabled config must not mark upstream down:\n%s", upstreamConf)
+	}
+
+	// 切回 off:human-*.lua 不再产出,index.txt 无残行(交给 cleanup 去实际删文件)。
+	policies[3] = off
+	filesBack := Render(node, bindings, siteSet, sites, certs, policies, rules, on)
+	if Fingerprint(filesBack) != fOff {
+		t.Fatal("fingerprint must return to the off baseline (idempotent toggle)")
+	}
+	for _, f := range filesBack {
+		if strings.HasPrefix(f.Rel, "om_waf/rules/human-") {
+			t.Fatal("off must not render human rules")
+		}
+		if f.Rel == "om_waf/index.txt" && strings.Contains(string(f.Data), "human-") {
+			t.Fatalf("index.txt has stale human line:\n%s", f.Data)
+		}
+		// policy.yaml 仍要产出:进程可能已在跑,空 bots 会让它 log.Fatalf。
+		if f.Rel == "policy.yaml" && !strings.Contains(string(f.Data), "om-default-allow") {
+			t.Fatal("policy.yaml must keep the fallback ALLOW even with no specs")
+		}
+	}
+}
+
+// TestRenderRemoteNodeSkipsAnubis 校验远端引擎节点不装人机验证:policy.yaml 与
+// anubis.conf 只在本地引擎落盘。远端节点没有 Anubis 进程,装了只会每请求 fail-open
+// (静默失效),不如不装。
+func TestRenderRemoteNodeSkipsAnubis(t *testing.T) {
+	node, bindings, sites, certs, policies, rules := sampleState()
+	node.ReloadCmd = "ssh other-node reload"
+	siteSet := map[db.Site]struct{}{}
+	for _, s := range sites {
+		siteSet[s] = struct{}{}
+	}
+	pol := policies[3]
+	pol.ChallengeMode = "enforce"
+	policies[3] = pol
+
+	for _, f := range Render(node, bindings, siteSet, sites, certs, policies, rules, anubisEnabledCfg()) {
+		if strings.HasPrefix(f.Rel, "om_waf/rules/human-") || f.Anubis || f.Nginx {
+			t.Fatalf("remote node must not receive anubis artifacts, got %q", f.Rel)
+		}
+	}
+}
+
+// TestRenderDisabledMarksUpstreamDown 校验 Enabled=false 时 upstream 名仍在且标 down:
+// 站点模板静态 include 了 anubis_locations.conf,upstream 缺失会让 nginx -t 直接失败。
+func TestRenderDisabledMarksUpstreamDown(t *testing.T) {
+	acfg := anubisEnabledCfg()
+	acfg.Enabled = false
+	out := string(renderAnubisUpstream(acfg))
+	if !strings.Contains(out, "upstream anubis_backend") || !strings.Contains(out, "down") {
+		t.Fatalf("disabled config must keep upstream with down:\n%s", out)
+	}
+	if !strings.Contains(out, "127.0.0.1:8923") {
+		t.Fatalf("upstream address must follow acfg.Bind:\n%s", out)
+	}
+	// external 形态:OM 不代管进程,但 upstream 必须指到用户填的地址且不能标 down。
+	ext := anubisEnabledCfg()
+	ext.Managed = "external"
+	ext.Bind = "10.0.0.9:8923"
+	extOut := string(renderAnubisUpstream(ext))
+	if !strings.Contains(extOut, "10.0.0.9:8923") || strings.Contains(extOut, "down") {
+		t.Fatalf("external upstream must point at the given address:\n%s", extOut)
+	}
+}
+
+// TestSyncKeepsAnubisHookOnNoChange 校验方案里最关键的一条:指纹未变的早退分支
+// 也必须调 anubisFn。Ensure 自身幂等,因此进程被外部 kill 后,任意一次触发都能自愈。
+func TestSyncKeepsAnubisHookOnNoChange(t *testing.T) {
+	dir := t.TempDir()
+	if err := db.InitDB("sqlite", filepath.Join(dir, "data.db")); err != nil {
+		t.Fatalf("init db: %v", err)
+	}
+	defer db.Close()
+
+	node := db.WafNode{Name: "local", ConfigDir: filepath.Join(dir, "conf"), Enabled: true}
+	if err := node.Insert(); err != nil {
+		t.Fatalf("node: %v", err)
+	}
+	site := db.Site{Name: "s5", Domains: `["a.example.com"]`}
+	if err := site.Insert(); err != nil {
+		t.Fatalf("site: %v", err)
+	}
+	pol := db.WafPolicy{Name: "p", Enabled: true, CCWindow: 60, CCThreshold: 10,
+		ChallengeMode: "enforce"}
+	if err := pol.Insert(); err != nil {
+		t.Fatalf("policy: %v", err)
+	}
+	b := db.WafSiteBinding{SiteId: site.ID, NodeId: node.ID, PolicyId: pol.ID, Enabled: true}
+	if err := b.Insert(); err != nil {
+		t.Fatalf("binding: %v", err)
+	}
+	acfg := anubisEnabledCfg()
+	acfg.Binary = "/nonexistent/anubis" // 不真起进程,只验钩子被调到
+	if err := acfg.Save(); err != nil {
+		t.Fatalf("acfg: %v", err)
+	}
+
+	calls := 0
+	SetAnubis(func() error { calls++; return nil })
+	defer SetAnubis(nil)
+
+	if _, err := Sync(node); err != nil {
+		t.Fatalf("first sync: %v", err)
+	}
+	if calls != 1 {
+		t.Fatalf("first sync must invoke the anubis hook once, got %d", calls)
+	}
+	// 第二次:指纹未变 → 走早退分支,仍必须调钩子。
+	if _, err := Sync(node); err != nil {
+		t.Fatalf("second sync: %v", err)
+	}
+	if calls != 2 {
+		t.Fatalf("no-change early exit must still invoke the anubis hook (crash self-healing), got %d", calls)
+	}
+
+	// 钩子报错必须等同 reload 失败落进 WafSyncState,前端下发结果才看得到。
+	SetAnubis(func() error { return errors.New("boom") })
+	pol.ChallengeMode = "observe"
+	if err := pol.Update(); err != nil {
+		t.Fatalf("policy update: %v", err)
+	}
+	st, err := Sync(node)
+	if err == nil || st == nil || st.Result != "error" || !strings.Contains(st.Error, "boom") {
+		t.Fatalf("anubis error must surface in sync state: err=%v st=%+v", err, st)
+	}
+	SetAnubis(nil)
 }

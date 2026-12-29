@@ -21,6 +21,11 @@ func RebuildAll() error {
 	migrateRulesToLibrary()
 	// 首启动/升级把规则库播种为全局资产,并让「默认策略」引用全部规则(默认关闭)。
 	seedDefaultPolicyAndRules()
+	// 播种人机验证的全局单行配置(幂等)。必须先于任何渲染:Render/SyncPages/anubis.Ensure
+	// 都靠 Get() 拿默认值,提前建单可避免首批并发请求同时尝试创建这一行。
+	if err := db.EnsureDefaultConfig(); err != nil {
+		log.Warnf("rebuild anubis config seed: %v", err)
+	}
 
 	certs, err := (&db.Cert{}).GetAll()
 	if err != nil {
@@ -65,6 +70,11 @@ func RebuildAll() error {
 	// 同步 WAF 规则到本地引擎(幂等,无变化则跳过)。
 	if _, err := waf.SyncAll(); err != nil {
 		log.Warnf("rebuild waf sync: %v", err)
+	}
+	// 挑战页单独落盘:不算指纹、不 reload、不重启 Anubis。容器重建后 pages/ 在 om_data
+	// 卷里本就不会丢,但换机器/误删时靠这一步完整还原(SQLite 是唯一真相源)。
+	if err := waf.SyncPages(); err != nil {
+		log.Warnf("rebuild challenge pages: %v", err)
 	}
 	return nil
 }

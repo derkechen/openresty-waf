@@ -43,15 +43,40 @@ type renderedFile struct {
 	Data []byte
 	// Cert 标记该文件写入 AcmeDir(证书目录)而非 ConfigDir。
 	Cert bool
+	// Anubis 标记该文件写入人机验证引擎目录(util.AnubisDir,如 policy.yaml)。
+	// 仅本地引擎节点下发:Anubis 进程只在 OM 本机跑。
+	Anubis bool
+	// Nginx 标记该文件写入 OM 自身 OpenResty 的 conf 目录(util.NginxDir/conf)。
+	// 用于 anubis.conf(upstream);它必须进指纹,因为改监听地址需要 reload。
+	Nginx bool
+}
+
+// key 返回用于指纹与去重的命名空间化路径,避免不同 target 的相对路径碰撞
+// (与既有 acme: 前缀同构)。
+func (f renderedFile) key() string {
+	switch {
+	case f.Cert:
+		return "acme:" + f.Rel
+	case f.Anubis:
+		return "anubis:" + f.Rel
+	case f.Nginx:
+		return "nginx:" + f.Rel
+	default:
+		return f.Rel
+	}
 }
 
 // Render 依据节点及其绑定,从 OM 数据源渲染出全部派生文件。
+// acfg 为人机验证的全局配置。挑战页 HTML 故意不在这里产出(见 pkg/waf/pages.go 的
+// SyncPages):它只是磁盘上的静态文本,不需要 nginx reload 就能生效,一旦进指纹,
+// 「改一句文案 → 全量 reload」就违背了实时生效的硬性要求。
 func Render(node db.WafNode, bindings []db.WafSiteBinding, sites map[db.Site]struct{},
 	siteList []db.Site, certs map[uint]db.Cert, policies map[uint]db.WafPolicy,
-	rulesByPolicy map[uint][]db.WafRule) []renderedFile {
+	rulesByPolicy map[uint][]db.WafRule, acfg db.AnubisConfig) []renderedFile {
 
 	var files []renderedFile
 	var entries []manifestEntry
+	localEngine := isLocalEngineNode(node)
 
 	// 稳定顺序,保证幂等指纹。
 	sort.Slice(bindings, func(i, j int) bool { return bindings[i].ID < bindings[j].ID })
@@ -81,6 +106,18 @@ func Render(node db.WafNode, bindings []db.WafSiteBinding, sites map[db.Site]str
 		for _, d := range parseDomains(s.Domains) {
 			policyDomains[b.PolicyId][d] = true
 		}
+	}
+
+	// 人机验证规格:一次推导,供 human-*.lua 与 policy.yaml 共同消费(单一真源)。
+	// managed=disabled 时不产出任何规则,但 policy.yaml 仍会渲染(保 bots 非空,
+	// 避免外部 Anubis 指向一个空文件而起不来)。
+	var specs []challengeSpec
+	if localEngine && acfg.Enabled && !strings.EqualFold(strings.TrimSpace(acfg.Managed), "disabled") {
+		specs = challengeSpecs(bindings, siteList, policies, acfg)
+	}
+	specBySite := make(map[uint]challengeSpec, len(specs))
+	for _, s := range specs {
+		specBySite[s.SiteId] = s
 	}
 
 	for _, b := range bindings {
@@ -121,6 +158,15 @@ func Render(node db.WafNode, bindings []db.WafSiteBinding, sites map[db.Site]str
 			files = append(files, renderedFile{Rel: name, Data: []byte(wrapCustomRule(body, sortedDomains(policyDomains[pol.ID])))})
 		}
 
+		// 人机验证(Anubis)站点规则。仅本地引擎节点产出:远端节点没有 Anubis 进程,
+		// 装上只会每个请求走一次 fail-open(静默失效),不如不装。
+		if s, ok := specBySite[site.ID]; ok {
+			files = append(files, renderedFile{
+				Rel:  "om_waf/rules/human-" + itoa(site.ID) + ".lua",
+				Data: []byte(renderHumanRule(s, acfg)),
+			})
+		}
+
 		// 站点绑定证书 → 仅当节点配置了独立 AcmeDir 时下发(本地引擎由 OM 直接落盘,跳过)。
 		if site.CertId > 0 {
 			if cert, ok := certs[site.CertId]; ok && cert.Crt != "" {
@@ -137,6 +183,13 @@ func Render(node db.WafNode, bindings []db.WafSiteBinding, sites map[db.Site]str
 	// 不去重会导致 index.txt 出现重复行,使 waf.lua 把同一规则加载/执行多次。
 	files = dedupFiles(files)
 
+	// 人机验证引擎的策略文件与 upstream 片段:只属于本地引擎。
+	// bots 永远至少含一条兜底 ALLOW —— Anubis 对空规则集会 log.Fatalf 退出。
+	if localEngine {
+		files = append(files, renderedFile{Rel: "policy.yaml", Data: renderAnubisPolicy(specs, acfg), Anubis: true})
+		files = append(files, renderedFile{Rel: "anubis.conf", Data: renderAnubisUpstream(acfg), Nginx: true})
+	}
+
 	m := manifest{
 		Source: "openresty-manager",
 		Sites:  entries,
@@ -146,6 +199,11 @@ func Render(node db.WafNode, bindings []db.WafSiteBinding, sites map[db.Site]str
 
 	// 生成规则索引,供 nginx/lua/waf.lua 在 init_worker 时按行 loadfile 加载。
 	// 每行为相对 lua 根目录(ConfigDir)的规则文件路径。
+	//
+	// 注意:下面的 sort.Strings 不只是"让指纹稳定",它同时**定义了规则的执行次序**——
+	// 文件名前缀的字母序 cc- < custom- < human- 恰好实现「CC → 自定义规则 → 人机验证」,
+	// 任何改名都会改变防护行为,务必连同 anubis_render.go 的同款注释一起评估。
+	// (index.txt 里不能写注释行:waf.lua 的 loader 不跳 # 注释,会把整行当路径 loadfile。)
 	var rels []string
 	for _, f := range files {
 		if !f.Cert && strings.HasPrefix(f.Rel, "om_waf/rules/") && strings.HasSuffix(f.Rel, ".lua") {
@@ -167,12 +225,8 @@ func Render(node db.WafNode, bindings []db.WafSiteBinding, sites map[db.Site]str
 func Fingerprint(files []renderedFile) string {
 	lines := make([]string, 0, len(files))
 	for _, f := range files {
-		key := f.Rel
-		if f.Cert {
-			key = "acme:" + key
-		}
 		sum := sha256.Sum256(f.Data)
-		lines = append(lines, key+"|"+hex.EncodeToString(sum[:]))
+		lines = append(lines, f.key()+"|"+hex.EncodeToString(sum[:]))
 	}
 	sort.Strings(lines)
 	joined := sha256.Sum256([]byte(strings.Join(lines, "\n")))
@@ -184,10 +238,7 @@ func dedupFiles(in []renderedFile) []renderedFile {
 	seen := make(map[string]bool, len(in))
 	out := make([]renderedFile, 0, len(in))
 	for _, f := range in {
-		key := f.Rel
-		if f.Cert {
-			key = "acme:" + key
-		}
+		key := f.key()
 		if seen[key] {
 			continue
 		}

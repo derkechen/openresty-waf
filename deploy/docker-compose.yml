@@ -11,6 +11,15 @@
 #  - 已默认挂载四类数据:om_data(SQLite/证书/config,必须)、om_acme(ACME 账号私钥,
 #    否则重建容器会重新注册并重签证书,易触发 Let's Encrypt 速率限制)、om_logs(访问日志,便于留存排障)、
 #    om_sites(静态站点根目录,站点页放 ./om_sites/<站点目录>/ 即可,后台「转发规则」选「静态站点」)。
+#  - 人机验证(Anubis)不需要新增任何端口:引擎只监听 127.0.0.1:8923(见后台「设置」),
+#    由 OpenResty 内部子请求访问,host 网络下不会暴露到公网(后台也会拒填 0.0.0.0)。
+#    它的持久化产物全部落在 om_data 卷里,容器重建/升级都不丢:
+#      ./om_data/anubis/policy.yaml    策略文件(同步器渲染,派生态)
+#      ./om_data/anubis_ed25519.hex    签名密钥(决定已发放的 pass 是否失效,务必持久化)
+#      ./om_data/human/pages/*.html    定制挑战页(派生态,误删一分钟内自动还原)
+#      ./om_data/human/assets/         自定义 logo/字体/CSS,nginx alias 直读,放上去就能引用
+#    若改用桥接网络(超出 v1 支持范围):需把 Anubis 与 nginx 同置一个 network,
+#    并把后台「监听地址」改成该 network 内可达的非通配地址。
 #  - 数据面(80/443)与管理后台(34567)同处一容器,采用 host 网络最省心。
 
 services:
@@ -27,6 +36,7 @@ services:
       - ./om_acme:/opt/om/acme   # ACME 账号私钥与签发缓存(务必持久化)
       - ./om_logs:/opt/om/nginx/logs   # 持久化访问日志
       - ./om_sites:/opt/om/sites       # 静态站点根目录:子目录名 = 后台里填的「站点目录」
+      # 人机验证的策略/密钥/定制页都在 om_data 之下,无需额外挂载。
     # 若必须用桥接网络,删除上面 network_mode,改用:
     # ports:
     #   - "80:80"

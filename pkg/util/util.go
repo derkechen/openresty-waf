@@ -22,6 +22,12 @@ var (
 	DataDir  = ""
 	NginxDir = ""
 	SitesDir = ""
+	// AnubisDir 存放人机验证引擎的策略文件(policy.yaml 及其 last-good 副本)。
+	AnubisDir = ""
+	// HumanPageDir 存放由 SQLite 渲染出的挑战页 HTML(派生态,误删可自动还原)。
+	HumanPageDir = ""
+	// HumanAssetDir 存放用户自定义的 logo/字体/CSS,由 nginx alias 直接静态服务。
+	HumanAssetDir = ""
 )
 
 func init() {
@@ -37,6 +43,9 @@ func init() {
 	DataDir = RootDir + "data" + rp
 	NginxDir = RootDir + "nginx" + rp
 	SitesDir = RootDir + "sites" + rp
+	AnubisDir = DataDir + "anubis" + rp
+	HumanPageDir = DataDir + "human" + rp + "pages" + rp
+	HumanAssetDir = DataDir + "human" + rp + "assets" + rp
 	os.MkdirAll(DataDir, 0644)
 	os.MkdirAll(NginxDir, 0644)
 	// 运行期派生目录:站点/上游/证书 conf 与 WAF 规则目录。
@@ -50,6 +59,11 @@ func init() {
 	// 静态站点根目录:容器内由 compose 挂载宿主机 ./om_sites 覆盖,
 	// 每个静态站点占一层子目录,站点目录只允许写相对路径(见 pkg/ngx 的清洗逻辑)。
 	os.MkdirAll(SitesDir, 0755)
+	// 人机验证(Anubis)相关目录:均在 om_data 卷内,随容器重建存活。
+	// 挑战页与静态资源属于“数据”,不是“代码”,不能进镜像。
+	os.MkdirAll(AnubisDir, 0755)
+	os.MkdirAll(HumanPageDir, 0755)
+	os.MkdirAll(HumanAssetDir, 0755)
 }
 
 const letters = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"

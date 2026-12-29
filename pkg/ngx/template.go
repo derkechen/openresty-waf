@@ -28,6 +28,8 @@ server {
 {{ end }}
     include log.conf;
     include acme_challenge.conf;
+    set $om_site_id "{{ itoa $site.ID }}";
+    include anubis_locations.conf;
 {{ if $site.ForceSsl }}
     include force_ssl.conf;
 {{ end }}

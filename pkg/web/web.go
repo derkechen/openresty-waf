@@ -152,6 +152,22 @@ func New(jwtKey string) *echo.Echo {
 	ag.POST("/waf/sync", syncWaf)
 	ag.GET("/waf/status", getWafStatus)
 
+	// 人机验证(Anubis):全局配置与进程运维。这些路由走 triggerWafSync(重渲染 + 按指纹重启)。
+	ag.GET("/anubis/config", getAnubisConfig)
+	ag.PUT("/anubis/config", setAnubisConfig)
+	ag.GET("/anubis/status", getAnubisStatus)
+	ag.POST("/anubis/restart", restartAnubis)
+	ag.POST("/anubis/key/reset", resetAnubisKey)
+
+	// 挑战页定制:这些路由**只调 SyncPages(),不 triggerWafSync()** ——
+	// 不走指纹、不 reload nginx、不重启 Anubis,这正是“实时生效”的架构前提。
+	ag.GET("/anubis/pages", listChallengePages)
+	ag.GET("/anubis/page", getChallengePage)
+	ag.PUT("/anubis/page", setChallengePage)
+	ag.DELETE("/anubis/page", delChallengePage)
+	ag.POST("/anubis/page/preview", previewChallengePage)
+	ag.GET("/anubis/page/native", getNativeChallengePage)
+
 	// 安全态势页只读接口(仅管理员 JWT 可达)。
 	ag.GET("/dashboard/summary", dashboardSummary)
 	ag.GET("/dashboard/timeseries", dashboardTimeseries)

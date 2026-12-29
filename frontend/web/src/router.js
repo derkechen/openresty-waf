@@ -20,6 +20,7 @@ const routes = [
       { path: 'waf/policies/:id/rules', name: 'waf-policy-rules', component: () => import('./views/waf/PolicyRules.vue') },
       { path: 'waf/rules', name: 'waf-rules', component: () => import('./views/waf/Rules.vue') },
       { path: 'waf/bindings', name: 'waf-bindings', component: () => import('./views/waf/Bindings.vue') },
+      { path: 'waf/challenge-page', name: 'waf-challenge-page', component: () => import('./views/waf/ChallengePage.vue') },
       { path: 'security-posture', name: 'security-posture', component: () => import('./views/SecurityPosture.vue') },
     ],
   },

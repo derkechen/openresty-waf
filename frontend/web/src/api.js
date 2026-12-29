@@ -101,6 +101,24 @@ export const api = {
   wafSync: (nodeId = 0) => req('POST', '/api/v1/admin/waf/sync', { node_id: nodeId }),
   wafStatus: () => req('GET', '/api/v1/admin/waf/status'),
 
+  // ---- 人机验证(Anubis):全局配置与进程运维 ----
+  // 这些接口会触发重渲染 + 按指纹重启引擎。
+  getAnubisConfig: () => req('GET', '/api/v1/admin/anubis/config'),
+  setAnubisConfig: (b) => req('PUT', '/api/v1/admin/anubis/config', b),
+  getAnubisStatus: () => req('GET', '/api/v1/admin/anubis/status'),
+  restartAnubis: () => req('POST', '/api/v1/admin/anubis/restart', {}),
+  resetAnubisKey: () => req('POST', '/api/v1/admin/anubis/key/reset', {}),
+
+  // ---- 挑战页定制 ----
+  // 注意:页面保存/删除在后端**只落盘不 reload**,因此它们与上面的 wafSync 完全无关。
+  listChallengePages: () => req('GET', '/api/v1/admin/anubis/pages'),
+  getChallengePage: (siteId = 0) => req('GET', '/api/v1/admin/anubis/page?site_id=' + encodeURIComponent(siteId)),
+  setChallengePage: (b) => req('PUT', '/api/v1/admin/anubis/page', b),
+  delChallengePage: (siteId = 0) => req('DELETE', '/api/v1/admin/anubis/page?site_id=' + encodeURIComponent(siteId)),
+  previewChallengePage: (b) => req('POST', '/api/v1/admin/anubis/page/preview', b),
+  // 取一次引擎未经改写的挑战页 HTML,作为编写 custom 模板的起点。
+  getNativeChallengePage: () => req('GET', '/api/v1/admin/anubis/page/native'),
+
   // ---- 安全态势页 ----
   postureSummary: (range = '24h') => req('GET', '/api/v1/admin/dashboard/summary?range=' + encodeURIComponent(range)),
   postureTimeseries: (range = '24h') => req('GET', '/api/v1/admin/dashboard/timeseries?range=' + encodeURIComponent(range)),

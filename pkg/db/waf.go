@@ -66,7 +66,15 @@ type WafPolicy struct {
 	SemanticLevel int    `json:"semantic_level"`
 	GeoIPAllow    string `json:"geoip_allow"`
 	GeoIPBlock    string `json:"geoip_block"`
-	Remark        string `gorm:"type:varchar(256)" json:"remark"`
+	// 人机验证(Anubis PoW 挑战)。Mode 为三态而非 bool,把「观察不改行为」作为一等公民,
+	// 避免「enabled 但参数为空」的歧义组合。留空的难度/算法沿用全局默认(见 AnubisConfig)。
+	ChallengeMode       string `gorm:"type:varchar(16);default:off" json:"challenge_mode"` // off|observe|enforce
+	ChallengeDifficulty int    `json:"challenge_difficulty"`                              // 0 = 沿用全局默认
+	ChallengeAlgorithm  string `gorm:"type:varchar(16)" json:"challenge_algorithm"`       // "" = 沿用全局默认
+	ChallengeExemptPaths string `gorm:"type:text" json:"challenge_exempt_paths"`          // 每行一条,前缀匹配,末尾 * 为通配
+	ChallengeExemptUA    string `gorm:"type:text" json:"challenge_exempt_ua"`             // 每行一条正则(忽略大小写)
+	ChallengeExemptIP    string `gorm:"type:text" json:"challenge_exempt_ip"`             // 每行一条 IP 或 CIDR
+	Remark            string `gorm:"type:varchar(256)" json:"remark"`
 }
 
 func (t *WafPolicy) Count() (int64, error) {

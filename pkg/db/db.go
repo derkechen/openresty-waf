@@ -41,8 +41,14 @@ func InitDB(driver, dsn string) error {
 	db.SetConnMaxIdleTime(5 * time.Minute)
 
 	err = Db.AutoMigrate(&User{}, &Site{}, &Cert{}, &Upstream{},
-		&WafNode{}, &WafPolicy{}, &WafSiteBinding{}, &WafRule{}, &WafPolicyRule{}, &WafSyncState{}, &WafEvent{})
+		&WafNode{}, &WafPolicy{}, &WafSiteBinding{}, &WafRule{}, &WafPolicyRule{}, &WafSyncState{}, &WafEvent{},
+		&AnubisConfig{}, &WafChallengePage{})
 	if err != nil {
+		return err
+	}
+
+	// 人机验证全局配置约定单行(ID=1),首次启动即建单,避免渲染侧拿到零值。
+	if err = EnsureDefaultConfig(); err != nil {
 		return err
 	}
 

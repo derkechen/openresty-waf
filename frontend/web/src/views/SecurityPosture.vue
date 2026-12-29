@@ -509,4 +509,6 @@ export default {
 .tag.lv-low { background: #e7f2ff; color: #2c5aa0; }
 .tag.cat-cc { background: #e5f2ec; color: #2e6a4b; }
 .tag.cat-injection { background: #fde4de; color: #b43b28; }
+/* 人机验证(Anubis)维度:category 由后端事件归类直接透传,这里只补配色。 */
+.tag.cat-human { background: #ece7fb; color: #5a3fa0; }
 </style>

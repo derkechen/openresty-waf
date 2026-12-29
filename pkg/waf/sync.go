@@ -2,11 +2,14 @@ package waf
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
 	"sync"
 	"time"
 
 	"om/pkg/db"
+	"om/pkg/util"
 
 	log "github.com/sirupsen/logrus"
 )
@@ -22,6 +25,14 @@ var reloadFn func() error
 func SetReload(fn func() error) {
 	reloadFn = fn
 }
+
+// anubisFn 是人机验证进程的期望态收敛钩子(由 main 注入 pkg/anubis.Ensure)。
+// 它自身幂等(按 args+policy+key 指纹),因此每次 sync 都会调用,包括指纹未变的
+// 早退分支 —— 这样进程被外部 kill 后,任意一次触发都能自愈。
+var anubisFn func() error
+
+// SetAnubis 注入 Anubis 进程 Ensure 钩子。
+func SetAnubis(fn func() error) { anubisFn = fn }
 
 // Sync 依据 OM 当前数据源,对单台 uuWAF 节点做全量、幂等下发。
 // 指纹未变化则跳过写文件与 reload(零漂移、可反复调用)。
@@ -56,6 +67,11 @@ func Sync(node db.WafNode) (*db.WafSyncState, error) {
 	if err != nil {
 		return nil, err
 	}
+	acfg := db.AnubisConfig{}
+	if err := acfg.Get(); err != nil {
+		// 配置读不到不能阻断规则下发:用一个全零值(默认关)继续。
+		log.Warnf("waf sync: anubis config get: %v", err)
+	}
 
 	certs := make(map[uint]db.Cert)
 	for _, c := range certList {
@@ -86,13 +102,16 @@ func Sync(node db.WafNode) (*db.WafSyncState, error) {
 		sites[s] = struct{}{}
 	}
 
-	files := Render(node, bindings, sites, siteList, certs, policies, rulesByPolicy)
+	files := Render(node, bindings, sites, siteList, certs, policies, rulesByPolicy, acfg)
 	fp := Fingerprint(files)
 
 	state := db.WafSyncState{}
 	_ = state.GetByNode(node.ID)
 	if state.Fingerprint == fp && state.Result == "ok" {
-		// 无变化,跳过下发。
+		// 无变化,跳过写文件与 reload;但仍要保证 Anubis 进程处于期望态(内部幂等)。
+		if err := ensureAnubis(); err != nil {
+			log.Warnf("waf sync node %d: anubis ensure: %v", node.ID, err)
+		}
 		return &state, nil
 	}
 
@@ -103,16 +122,38 @@ func Sync(node db.WafNode) (*db.WafSyncState, error) {
 	if node.AcmeDir != "" {
 		acmeTarget = NewFileTarget(node.AcmeDir, "")
 	}
+	// 人机验证产物只在本地引擎节点落盘(远端节点不跑 Anubis 进程)。
+	var anubisTarget, nginxTarget *FileTarget
+	if isLocalEngineNode(node) {
+		anubisTarget = NewFileTarget(util.AnubisDir, "")
+		// anubis.conf 必须落在 nginx 的 conf 目录(站点模板的 include anubis.conf 处在全局层)。
+		nginxTarget = NewFileTarget(util.NginxDir+"conf", "")
+	}
 
 	newState := db.WafSyncState{NodeId: node.ID, Fingerprint: fp, SyncedAt: time.Now()}
 
 	for _, f := range files {
 		t := cfgTarget
-		if f.Cert {
+		switch {
+		case f.Cert:
 			if acmeTarget == nil {
 				continue
 			}
 			t = acmeTarget
+		case f.Anubis:
+			if anubisTarget == nil {
+				continue
+			}
+			// 写新策略前先留存上一份,供 keep-last-good 回滚(见 pkg/anubis)。
+			if err := snapshotLastGood(anubisTarget, f.Rel); err != nil {
+				log.Warnf("waf sync: snapshot %s: %v", f.Rel, err)
+			}
+			t = anubisTarget
+		case f.Nginx:
+			if nginxTarget == nil {
+				continue
+			}
+			t = nginxTarget
 		}
 		if err := t.Write(f.Rel, f.Data); err != nil {
 			newState.Result = "error"
@@ -139,6 +180,15 @@ func Sync(node db.WafNode) (*db.WafSyncState, error) {
 		newState.Error = reloadErr.Error()
 		_ = newState.Upsert()
 		return &newState, reloadErr
+	}
+
+	// 进程级热生效:策略文件变了必须重启 Anubis(它无 fsnotify 也无 SIGHUP)。
+	// 错误与 reloadErr 同等处理,让前端下发结果能看到。
+	if err := ensureAnubis(); err != nil {
+		newState.Result = "error"
+		newState.Error = err.Error()
+		_ = newState.Upsert()
+		return &newState, err
 	}
 
 	newState.Result = "ok"
@@ -180,9 +230,13 @@ func cleanup(cfg, acme *FileTarget, desired []renderedFile) error {
 	keep := make(map[string]bool)
 	keepAcme := make(map[string]bool)
 	for _, f := range desired {
-		if f.Cert {
+		switch {
+		case f.Cert:
 			keepAcme[f.Rel] = true
-		} else {
+		case f.Anubis, f.Nginx:
+			// 这两个 target 各自只有一份固定命名的产物(policy.yaml / anubis.conf),
+			// 总是全量重写,不需要 prune;走 prune 反而会误删 .lastgood 等同目录文件。
+		default:
 			keep[f.Rel] = true
 		}
 	}
@@ -193,4 +247,26 @@ func cleanup(cfg, acme *FileTarget, desired []renderedFile) error {
 		return nil
 	}
 	return pruneDir(acme, "certs", keepAcme, true)
+}
+
+// ensureAnubis 调用注入的进程期望态钩子;未注入(单测/无引擎环境)时为空操作。
+func ensureAnubis() error {
+	if anubisFn == nil {
+		return nil
+	}
+	return anubisFn()
+}
+
+// snapshotLastGood 在覆盖 policy.yaml 前把现有内容复制为 <name>.lastgood,
+// 供 pkg/anubis 在新策略非法导致进程秒退时回滚。
+func snapshotLastGood(t *FileTarget, rel string) error {
+	src := filepath.Join(filepath.Clean(t.RootDir), filepath.FromSlash(rel))
+	data, err := os.ReadFile(src)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil // 首次下发,无上一份可存
+		}
+		return err
+	}
+	return os.WriteFile(src+".lastgood", data, 0o600)
 }

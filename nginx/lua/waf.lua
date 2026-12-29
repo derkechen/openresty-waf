@@ -77,7 +77,8 @@ local ctx
 -- write_event:向 waf_events.log 追写一行 JSON。一个请求内只会写一次(以
 -- ctx._event_written 为闸门),避免「RULE_BLOCK 回返 → ctx.block 默认写」与「block()
 -- 直接写」叠加产生重复事件。任何异常都会静默吞噬,不能影响拦截主流程。
-local function write_event(source, detail)
+-- action 缺省为 "block";人机验证等派生引擎会传 "challenge"/"observe"(见 anubis.lua)。
+local function write_event(source, detail, action)
     if not cjson_ok or not ctx or ctx._event_written then return end
     ctx._event_written = true
     local ok, err = pcall(function()
@@ -102,7 +103,7 @@ local function write_event(source, detail)
             host = ctx.host or "",
             uri = u,
             method = ctx.method or "",
-            action = "block",
+            action = action or "block",
             rule = source or "unknown",
             detail = d,
         })
@@ -116,6 +117,13 @@ local function write_event(source, detail)
     if not ok then
         ngx_log(ngx_WARN, "waf.write_event failed: ", tostring(err))
     end
+end
+
+-- 供派生规则(如人机验证)在返回 RULE_BLOCK 之前记录事件。
+-- 沿用 ctx._current_source 与单请求一次写闸门(ctx._event_written),
+-- 因此 _M.run() 里后续的 write_event 不会重复写同一条。
+function _M.log_event(detail, action)
+    write_event(ctx and ctx._current_source or "waf.lua", detail, action)
 end
 
 -- 请求上下文与工具函数,暴露给规则脚本(全局 waf)。
@@ -593,6 +601,9 @@ end
 -- log 阶段:统计 4xx/5xx 响应,便于「高频错误防护」在后续请求里做前置封禁。
 -- 键使用 "e-<ip>" 前缀,与拦截计数(裸 <ip>)隔离。
 function _M.on_log()
+    -- 子请求(如 /__anubis_check)的 401/403 属正常协议握手,
+    -- 不得计入客户端错误频率,否则「高频错误防护」会把正常用户误封。
+    if ngx_var.is_subrequest == "1" then return end
     local ip = ngx_var.remote_addr
     if not ip or ip == "" then return end
     local status = tonumber(ngx_var.status) or 0

@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"net/http"
+	"om/pkg/anubis"
 	"om/pkg/config"
 	"om/pkg/db"
 	"om/pkg/ngx"
@@ -48,6 +49,9 @@ func OMRun() {
 
 	// 本地引擎模式:节点未配 ReloadCmd 时,同步器直接重载 OM 自身 OpenResty。
 	waf.SetReload(ngx.ReloadOpenresty)
+	// 人机验证引擎:策略文件落盘后由同步器收敛进程期望态(内部按指纹幂等)。
+	// Anubis 无 fsnotify 也无 SIGHUP,策略变更必须重启 —— 这一步不能省。
+	waf.SetAnubis(anubis.Ensure)
 
 	ngxCmd := ngx.NewNginxCommand()
 	ngxCmd.Stop()
@@ -92,6 +96,10 @@ func OMStop() {
 	}
 
 	task.Stop()
+
+	// 先收 Anubis 再停 OpenResty:反序会留下孤儿进程,或在 nginx 已停时仍往
+	// 一个没人访问的端口上重启引擎。
+	anubis.Stop()
 
 	if err := db.Close(); err != nil {
 		log.Errorf("failed to close db: %v", err)

@@ -77,6 +77,9 @@ function _M.stats()
 end
 
 function _M.log()
+    -- 子请求(如 WAF 人机验证的 /__anubis_check)不是独立访问,
+    -- 计入会让 req/reqm/geo/独立访客重复统计。
+    if ngx_var.is_subrequest == "1" then return end
     if ngx_var.remote_addr == "127.0.0.1" then
         return
     end

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -99,6 +100,74 @@ func TestIngestEventsBasic(t *testing.T) {
 	if n2 != 0 {
 		t.Fatalf("want 0 new events on re-ingest, got %d", n2)
 	}
+}
+
+// TestIngestEventsHumanCategory 校验人机验证事件的归因(方案 §7.3 / §10.4)。
+//
+// 关键语义:归因看 rule 文件名前缀而不看状态码 —— 观察模式下发的是 challenge 但
+// HTTP 层是 200,DENY 下发的是 block。action 必须原样入库,态势页靠它区分
+// 「下发挑战」与「直接拒绝」。
+func TestIngestEventsHumanCategory(t *testing.T) {
+	setupEventLog(t)
+	line, _ := json.Marshal(map[string]interface{}{
+		"ts": float64(time.Now().Unix()), "ip": "3.3.3.3", "iso": "CN", "country": "China",
+		"host": "www.example.com", "uri": "/download", "method": "GET",
+		"action": "challenge", "rule": "om_waf/rules/human-3.lua",
+		"detail": "challenge:om-challenge-site-3/CHALLENGE",
+	})
+	deny, _ := json.Marshal(map[string]interface{}{
+		"ts": float64(time.Now().Unix()), "ip": "4.4.4.4", "host": "www.example.com",
+		"uri": "/admin", "method": "POST", "action": "block",
+		"rule": "om_waf/rules/human-3.lua", "detail": "deny:known-bot/DENY",
+	})
+	writeLines(t, EventLogPath(), string(line), string(deny))
+	if n, err := IngestEvents(); err != nil || n != 2 {
+		t.Fatalf("ingest: n=%d err=%v", n, err)
+	}
+
+	var events []db.WafEvent
+	if err := db.Db.Order("id asc").Find(&events).Error; err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(events) != 2 {
+		t.Fatalf("want 2 rows, got %d", len(events))
+	}
+	for _, ev := range events {
+		if ev.Rule != "人机验证" || ev.Category != "human" || ev.Level != "medium" {
+			t.Fatalf("human-* mapping mismatch: %+v", ev)
+		}
+		if ev.SourceKey != "om_waf/rules/human-3.lua" {
+			t.Fatalf("source_key must keep the rendered rule path: %+v", ev)
+		}
+	}
+	// action 原样入库,不被 events.go 改写。
+	if events[0].Action != "challenge" || events[1].Action != "block" {
+		t.Fatalf("action must be stored verbatim: %q / %q", events[0].Action, events[1].Action)
+	}
+	// detail 携带 Anubis 回传的 X-Anubis-Rule / X-Anubis-Action,排障时能定位到具体规则。
+	if !strings.Contains(events[0].Detail, "om-challenge-site-3") {
+		t.Fatalf("detail lost anubis rule enrichment: %q", events[0].Detail)
+	}
+}
+
+// TestLookupRuleMetaHuman 直接打 human-* 分支,不依赖 DB 里存在对应规则。
+func TestLookupRuleMetaHuman(t *testing.T) {
+	setupEventLog(t)
+	for _, src := range []string{"om_waf/rules/human-1.lua", "human-42.lua"} {
+		name, cat, lvl, ok := lookupRuleMeta(src)
+		if !ok || name != "人机验证" || cat != "human" || lvl != "medium" {
+			t.Fatalf("lookupRuleMeta(%q) = %q/%q/%q/%v", src, name, cat, lvl, ok)
+		}
+	}
+}
+
+// TestAnubisModelsCompile 哨兵:确保新增的人机验证模型字段不破坏结构编译。
+func TestAnubisModelsCompile(t *testing.T) {
+	_ = db.WafPolicy{ChallengeMode: "enforce", ChallengeDifficulty: 4,
+		ChallengeAlgorithm: "fast", ChallengeExemptPaths: "/x",
+		ChallengeExemptUA: "bot", ChallengeExemptIP: "10.0.0.0/8"}
+	_ = db.WafChallengePage{SiteId: 0, Mode: "native", Title: "t", Template: "{{ANUBIS_HEAD}}"}
+	_ = db.AnubisConfig{Enabled: true, PageRewrite: "native", PageSync: "db"}
 }
 
 // TestIngestEventsRotationTolerance 校验文件轮转(同路径被截断/重写)时游标能自适应。

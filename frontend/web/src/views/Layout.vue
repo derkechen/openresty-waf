@@ -19,6 +19,7 @@
         <router-link to="/waf/nodes">防护节点</router-link>
         <router-link to="/waf/policies">防护策略</router-link>
         <router-link to="/waf/rules">规则库</router-link>
+        <router-link to="/waf/challenge-page">挑战页</router-link>
         <router-link to="/waf/bindings">站点防护绑定</router-link>
 
         <div class="nav-group">系统</div>
@@ -62,6 +63,7 @@ const titles = {
   'waf-policy-rules': '策略引用规则',
   'waf-rules': '规则库',
   'waf-bindings': '站点防护绑定',
+  'waf-challenge-page': '挑战页',
 }
 
 // hints 是各页面的「页面级说明」文案,统一渲染在顶栏标题后的「?」悬浮提示里。
@@ -76,6 +78,7 @@ const hints = {
   'waf-policy-rules': '为当前策略管理它引用的全局规则:从规则库添加引用、在本策略下启停、或移除引用。规则内容请到「规则库」修改;一条规则可被多个策略各自引用与独立启停。',
   'waf-rules': '全局可复用的规则库(Lua / DSL)。规则不再从属于某个策略,而是由各策略在此之外「引用」使用。支持两种类型:Lua(uuWAF 风格脚本)和 DSL(声明式 matcher/action JSON)。首启动自动播种 30+ 条 Lua 参考规则 + 6 条 DSL 示例,默认全部关闭。此处「库级启用」是总开关,关闭则对所有引用它的策略都不下发。',
   'waf-bindings': '把 OM 站点(域名唯一来源)绑定到某节点启用的防护策略。此处不重复录入域名 —— 站点即下拉选项。',
+  'waf-challenge-page': '人机验证挑战页的定制面。选左侧要编的页(全局默认或某站点定制页),右侧填内容并预览;<b>保存后约 1 秒内全面生效</b> —— 不需 reload OpenResty、不需重启引擎。内容存在数据库(SQLite 是唯一真相源),磁盘上的 HTML 只是派生态:误删、容器重建、换机器都会自动还原。<code>page_sync=disk</code> 时可以直接改挂卷里的文件。',
 }
 
 export default {

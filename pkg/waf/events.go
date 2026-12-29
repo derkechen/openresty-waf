@@ -242,6 +242,10 @@ func lookupRuleMeta(source string) (name, category, level string, ok bool) {
 		return r.Name, cat, lvl, true
 	case strings.HasPrefix(base, "cc-"):
 		return "CC 频率限制", "cc", "high", true
+	case strings.HasPrefix(base, "human-"):
+		// 人机验证(Anubis)。action 字段(challenge/block/observe)由 Lua 直接写入,
+		// 不在这里改写——态势页按 action 区分「下发挑战」与「直接拒绝」。
+		return "人机验证", "human", "medium", true
 	}
 	return "", "", "", false
 }

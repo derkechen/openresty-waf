@@ -154,6 +154,9 @@ func addWafPolicy(c echo.Context) error {
 	if err := c.Bind(&p); err != nil {
 		return wafErr(c, err)
 	}
+	if msg := validateChallengePolicyFields(&p); msg != "" {
+		return c.JSON(http.StatusOK, echo.Map{"error": msg})
+	}
 	p.ID = 0
 	if err := p.Insert(); err != nil {
 		return wafErr(c, err)
@@ -166,6 +169,9 @@ func setWafPolicy(c echo.Context) error {
 	var p db.WafPolicy
 	if err := c.Bind(&p); err != nil {
 		return wafErr(c, err)
+	}
+	if msg := validateChallengePolicyFields(&p); msg != "" {
+		return c.JSON(http.StatusOK, echo.Map{"error": msg})
 	}
 	if err := p.Update(); err != nil {
 		return wafErr(c, err)

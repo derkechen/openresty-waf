@@ -1,6 +1,7 @@
 package task
 
 import (
+	"om/pkg/anubis"
 	"om/pkg/cron"
 	"om/pkg/db"
 	"om/pkg/util"
@@ -35,6 +36,13 @@ func InitTask() error {
 
 	// 保留窗口清理:每天凌晨 3 点一次性剪枝 90 天前的旧事件。
 	err = c.Add("waf_events_prune", "0 3 * * *", pruneWafEvents)
+	if err != nil {
+		return err
+	}
+
+	// 人机验证兜底:进程被外部 kill / 秒退退避后的重试,以及磁盘挑战页被误删后的还原。
+	// 两者都是幂等的:期望态未变时零重启,内容一致时零 IO,因此每分钟跑一次代价可忽略。
+	err = c.Add("anubis_ensure", "* * * * *", maintainAnubis)
 	if err != nil {
 		return err
 	}
@@ -101,5 +109,19 @@ func pruneWafEvents() {
 	}
 	if n > 0 {
 		log.Infof("prune waf events: %d rows", n)
+	}
+}
+
+// maintainAnubis 每分钟做一次人机验证兜底维护。两步无依赖顺序,但缺一不可:
+// Anubis 既无 fsnotify 也不处理 SIGHUP,策略变更只能靠重启;而策略文件本身也可能
+// 因上一次同步失败而与进程期望态不一致,Ensure 会在下一轮把它拉回来。
+func maintainAnubis() {
+	if err := waf.SyncPages(); err != nil {
+		// 覆盖“用户手动删了 /opt/om/data/human/pages”的场景:内容一致时零 IO。
+		log.Errorf("sync challenge pages: %s", err.Error())
+	}
+	if err := anubis.Ensure(); err != nil {
+		// Ensure 失败包括“退避中”,属预期内的自愈节奏,记 Warn 不刷 Error。
+		log.Warnf("anubis ensure: %s", err.Error())
 	}
 }

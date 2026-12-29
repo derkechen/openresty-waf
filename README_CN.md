@@ -19,6 +19,7 @@
 - **零双写**:WAF 只引用 OM 的站点(域名),不在 WAF 侧重复录入域名。
 - **WAF 并入数据面**:`nginx/lua/waf.lua` 适配层执行 uuWAF 风格规则,`access_by_lua` 阶段拦截,支持抗 CC、自定义 Lua 规则、IP/URI/Host 匹配等。
 - **文件式下发 + 热加载**:同步器渲染规则到引擎可读目录并触发热加载,幂等且可漂移收敛。
+- **人机验证(Anubis PoW)**:第 4 类防护能力,按站点三态开关(关/观察/强制),支持难度、算法、路径/UA/IP 豁免,且挑战页可定制并约 1 秒实时生效。
 - **一键部署**:GitHub Actions 构建镜像推 GHCR;目标服务器拷贝 `docker-compose.yml` 直接运行。
 
 ## 🏗️ 架构
@@ -26,17 +27,22 @@
 ```
 客户端 ──▶ OM OpenResty(80/443,已并入 WAF 引擎,清洗/拦截)
                  │  access_by_lua: waf.run() 执行渲染出的规则
+                 │    次序: cc-* → custom-* → human-*(字母序,人机验证殿后)
+                 │      └ human-<site>.lua → 子请求 /__anubis_check
+                 │            → Anubis(127.0.0.1:8923,subrequest 模式)
+                 │            → 需挑战则 307 到 /.om-challenge/(可定制页)
                  ▼
             反向代理 ──▶ 后端服务
                  ▲
-       SQLite(唯一真源)── 站点/证书/策略/规则/绑定
+       SQLite(唯一真源)── 站点/证书/策略/规则/绑定/人机验证/挑战页
                  │
         同步器 pkg/waf:渲染 nginx/lua/om_waf/{index.txt,rules/*.lua} → reload 热生效
+                 └→ 另渲染 anubis/policy.yaml 与 human/pages/*.html(后者零 reload)
 ```
 
 - **控制面**:Go + Echo + GORM(SQLite),内嵌统一前端(Vue 3 + Vite)。
-- **数据面**:OM 自带 OpenResty;新增 `nginx/conf/waf_access.conf`(接入 access 阶段)与 `nginx/lua/waf.lua`(规则引擎适配层)。
-- **同步器**:`pkg/waf` 从数据库派生规则文件,基于 sha256 指纹实现幂等下发与漂移清理。
+- **数据面**:OM 自带 OpenResty;新增 `nginx/conf/waf_access.conf`(接入 access 阶段)与 `nginx/lua/waf.lua`(规则引擎适配层);人机验证额外用 `nginx/lua/anubis.lua`(数据面接缝)、`nginx/lua/om_challenge_page.lua`(挑战页改写层)与 `nginx/conf/anubis_locations.conf`(静态接缝)。
+- **同步器**:`pkg/waf` 从数据库派生规则文件,基于 sha256 指纹实现幂等下发与漂移清理;`pkg/anubis` 把 Anubis 当作受监督的子进程管理(与 `lego` 同构)。
 
 ### 客户请求完整流程
 
@@ -160,7 +166,7 @@ docker compose up -d
 
 | 挂载点 | 内容 | 是否必须 |
 | --- | --- | --- |
-| `./om_data` → `/opt/om/data` | SQLite 主库、`config.json`、签发后的证书 PEM | **必须** |
+| `./om_data` → `/opt/om/data` | SQLite 主库、`config.json`、签发后的证书 PEM；人机验证的 `anubis/policy.yaml` 与 ED25519 签名密钥 `anubis_ed25519.hex`；挑战页派生态 `human/pages/*.html` 与用户 `human/assets/` | **必须** |
 | `./om_acme` → `/opt/om/acme` | ACME(Let's Encrypt)账号私钥与签发缓存 | **强烈建议**(否则重建容器会重新注册/重签,易触发速率限制) |
 | `./om_logs` → `/opt/om/nginx/logs` | 访问日志 | 默认挂载 |
 | `./om_sites` → `/opt/om/sites` | 静态站点页面根目录(每个站点一层子目录) | 用静态站点时必挂 |
@@ -185,12 +191,123 @@ docker compose up -d
    可用变量/函数:`waf.uri`、`waf.ip`、`waf.host`、`waf.method`、`waf.args`、`waf.toLower(s)`、`waf.startWith(s,p)`、`waf.endWith(s,p)`、`waf.getVar(name)`、`waf.ipCache`(即 `ngx.shared.kvdb`)、`waf.block(silent)`、`waf.RULE_BLOCK`。
 4. **绑定下发**:「站点防护绑定」把 OM 站点 ↔ 引擎 ↔ 策略 关联;保存站点或点右上角「全量下发」即自动同步并热生效。
 
+## 🙋 人机验证（Anubis）
+
+除上面的规则引擎之外，本镜像内置第 4 类防护能力「人机验证」，引擎是
+[TecharoHQ/anubis](https://github.com/TecharoHQ/anubis) v1.29.1（**Proof-of-Work 挑战**，
+无验证码、不自建 LLM、无外部依赖的单二进制）。它不弹幻灯片也不让你选红绿灯，
+而是让浏览器算一会儿哈希再放行；对真正的人几乎无感，对不肯算的脚本爬虫是硬成本。
+
+入口：「安全防护 → 防护策略」里的「人机验证」分区（按站点），以及「设置 → 人机验证(Anubis)」卡片（全局）。
+
+**三态开关**（而不是简单的开/关）：
+
+| 取值 | 行为 | 用途 |
+| --- | --- | --- |
+| `off` | 不检查 | 默认 |
+| `观察` | 只记事件，不拦截 | **上线第一步必用**。先看 24h 态势页里 `human` 维度会不会误伤真实用户 |
+| `强制` | 下发 PoW 挑战 | 确认误伤面后再切 |
+
+可按站点配的参数：难度（1–12，0 = 用全局默认 4）、算法（`fast`/`slow`/`sha256`/`hashx`/
+`argon2id`/`metarefresh`/`preact`）、豁免路径 / 豁免 User-Agent / 豁免来源 IP。
+只能进程级生效的参数（Cookie 属性、监听地址、ED25519 密钥、fail-open 等）在「设置 → 人机验证(Anubis)」里，
+**不重复出现在策略页**。
+
+### ⚠️ 使用前提与能力边界（必读）
+
+- **要求 HTTPS**。Anubis 下发 Cookie 时无条件带 `Secure` 标记，纯 HTTP 站点上浏览器会丢弃它
+  → **挑战死循环**。因此默认 `require_https=true`：非 HTTPS 请求自动不下发挑战。
+  要强行在 HTTP 上开，必须自己关掉该开关并接受风险。
+- **非浏览器客户端必须豁免**：App 内置 HTTP 库、SDK、支付回调、健康检查、监控探针都解不了 PoW。
+  用「豁免路径 / 豁免 UA / 豁免 IP」放行；REST API 建议整体豁免，改用 CC + 自定义规则防护。
+- **`/.well-known/` 必须豁免**，否则证书签发会被挡（ACME HTTP-01 验证走同一个域名）。
+  WebSocket 握手与 `OPTIONS` 预检已内置跳过，不需你配。
+- **难度与负载**：难度每 +1，客户端计算量约 ×16；服务端校验成本基本不变（`fast`/`sha256` 极快）。
+  但 `argon2id` 校验明显更吃 CPU，且在非 amd64/arm64 上慢得离谱——**不建议在边缘设备上用 >6**。
+- **改策略会重启 Anubis 进程**（它无热加载）。因为 ED25519 密钥持久化在 `om_data` 卷里，
+  **已通过的客户端不会重新挑战**；但正在进行中、尚未解完的挑战会失败，刷新即可。
+- **只在本地引擎生效**：远端防护引擎节点不产 `human-*.lua`（v1 限制，避免它们因 Anubis
+  不可达而全部静默 fail-open）。
+- **引擎二进制缺失不阻断镜像构建**：构建时拿不到上游资产则镜像照旧发布，
+  后台会显示「未安装」并提示人机验证不可用（与其他可选组件同策略）。
+- 默认全关。升级到本版本后行为与之前**完全一致**，直到你主动开启。
+
+## 🎨 定制挑战页
+
+Anubis 开源版**不具备任何挑战页定制能力**（官方把这类能力归到了商业版 BotStopper）。
+本项目在 OpenResty 侧加了一层**挑战页反代 + HTML 改写**来实现它，不改 Anubis 一行代码：
+
+挑战页内容存 SQLite → 同步器渲染到 `om_data` 卷的磁盘文件 → Lua 按 TTL（默认 1s）读盘改写。
+
+| 需求 | 如何做到 |
+| --- | --- |
+| 持久化 | 真相在 SQLite，磁盘文件是派生态；误删、容器重建、换机器都能自动还原 |
+| 用户自改 | 后台「安全防护 → 挑战页」编辑器（全局默认页 + 每站点定制页） |
+| 实时生效 | **零 reload、零重启**，保存后约 1 秒内全面生效（上界 = `page_cache_ttl`） |
+
+两种模式：
+
+- **native（推荐）**：在官方页上**只插入、不删除**。可改 `<title>`、注入 `</head>` 前的
+  `head_html`、`<body>` 后的 `body_top`、`</body>` 前的 `body_foot` 与一段覆盖式 `css`。
+  升级 Anubis 最不容易坏。注意 `title` 只改**浏览器标签页**：页面里那个可见大标题
+  （`<h1 id="title">`）由官方 JS 运行时反复重写，静态改它会被覆盖。
+- **custom（整页接管）**：你写整页 HTML，必须同时包含两个占位符：
+  `{{ANUBIS_HEAD}}`（Anubis 原 `<head>` 内层）与 `{{ANUBIS_BODY}}`（原 `<body>` 内层）。
+  **两个都不能省**：`anubis_challenge` 等四段挑战数据与 `main.mjs` 入口全在 `{{ANUBIS_HEAD}}` 里，
+  进度条 DOM 在 `{{ANUBIS_BODY}}` 里；删掉任一段，PoW 就永远解不完，而你在后台看到的是
+  「保存成功」。因此后台直接拒存，运行期也会再校验一次（磁盘模板会绕过后台校验）。
+
+可直接运行的 custom 示例（保留原生进度 DOM，只换品牌头部与配色）：
+
+```html
+<!doctype html>
+<html lang="zh-CN">
+<head>
+{{ANUBIS_HEAD}}
+<style>
+  body, html { background: #0f1117; color: #e8eaf0; font-family: system-ui, sans-serif; }
+  .brand { display:flex; align-items:center; gap:.6rem; margin-bottom:1.2rem; }
+  #progress { outline-color:#4b3fbf; background:#1b1f2b; }
+  .bar-inner { background:#6d5bd0; }
+</style>
+</head>
+<body id="top">
+{{ANUBIS_BODY}}
+<footer style="position:fixed;bottom:1rem;width:100%;text-align:center;font-size:12px;opacity:.6">
+  © 2026 我的公司 · 目标地址：{{HOST}}
+</footer>
+</body>
+</html>
+```
+
+另外支持 `{{TITLE}}`、`{{REDIR}}`；写 CSS 时可用原生锚点 `#status`（文案）、
+`#progress`（进度槽）、`.bar-inner`（进度条填充）。
+
+**磁盘直改**：把「设置 → 人机验证(Anubis) → 挑战页定制」里的「内容真相源」切为 `disk` 后，
+就能直接编辑 `/opt/om/data/human/pages/global.html` 与 `site-<id>.html`，
+后台保存**不会覆盖**已存在的文件（只在缺失时播种）；切回 `db` 立即以库内容重盖磁盘。
+`disk` 模式适合想拿 git 管模板的场景。
+
+**自己的图片 / 字体 / CSS**：放在 `/opt/om/data/human/assets/`（挂卷或 `docker cp`，
+v1 未做上传 UI），页面里用 `/.om-challenge/assets/logo.svg` 引用即可——**文件放上去就能用**，
+无需同步、无需重启。该目录关闭了目录列表。
+
+**改完没变化？** 先看「设置 → 人机验证(Anubis) → 挑战页定制」里的「改写层」是不是 `off`
+（off = 完全不接管页面，后台保存自然无效），再看「内容真相源」是不是被切到了 `disk`；
+两者都正常则等 ≥「页面缓存 TTL」秒数。
+
+> 详细写法、生效链路与排障见 `docs/anubis-challenge-page.md`；
+> 上线 / 回滚 / 错误码 / keep-last-good 见 `docs/anubis-runbook.md`。
+
 ## ⚠️ 能力边界
 
 - 本融合路径覆盖 uuWAF 的**开源 Lua 规则 DSL**(含 anti-CC 样例),**不含**官方闭源镜像里的语义 / AI / RASP 引擎。
 - 需要完整 uuWAF 产品能力时,请改用官方方案(其依赖 MySQL);本项目的设计目标是**无 MySQL、SQLite 单镜像**。
 - 首次启动会自动播种一个「本地引擎」节点(`config_dir=/opt/om/nginx/lua`),开箱即用;数据面 `nginx/lua/waf.lua` 固定读取 `/opt/om/nginx/lua/om_waf/index.txt`,请勿更改本地引擎的 `config_dir`。
 - GeoIP 统计为**可选**能力,依赖 `libmaxminddb` 与 `geoip.mmdb`;二者缺失时运行期会自动降级(已对 worker 初始化做 pcall 兜底),**不影响**站点反代与 WAF 拦截。
+- 人机验证同样**不构成硬依赖**:Anubis 进程不可达时默认 fail-open 放行(可改为阻断),
+  挑战页定制失败则退回官方原页 —— 宁可不定制,也不能把站点白屏。
+  完整能力边界、上线路径与排障见 `docs/anubis-human-verification.md`、`docs/anubis-runbook.md`。
 
 ## 🧑‍💻 本地开发
 
@@ -210,6 +327,8 @@ cd frontend/web && npm install && npm run build
 
 - **[openresty-manager](https://github.com/Safe3/openresty-manager)** —— 强大的 OpenResty 管理控制面,本项目的主体。
 - **[uuWAF(南墙)](https://github.com/Safe3/uusec-waf)** —— 提供开源 Lua 规则引擎与规则 DSL 参考。
+- **[Anubis](https://github.com/TecharoHQ/anubis)** —— 人机验证引擎（Proof-of-Work 挑战）。本项目以子进程方式调用其**未修改的官方二进制**，
+  挑战页定制全部在 OpenResty 侧完成，**不存在上游分叉**；许可条款以官方仓库为准（MIT），请在使用时一并遵循。
 
 ## 📄 许可
 
