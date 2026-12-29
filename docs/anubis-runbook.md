@@ -107,6 +107,9 @@ docker exec openresty-waf sh -c 'tail -n 50 /opt/om/nginx/logs/waf_events.log | 
 
 看到 `detail=anubis_unavailable:<状态>` → fail-open 正在工作。要阻断而非放行,把系统设置里 `fail_open` 关掉(代价:进程挂 = 整站不可用)。
 
+> 判活请打 `http://127.0.0.1:9091/metrics` 或 `/opt/om/bin/anubis -healthcheck -metrics-bind=127.0.0.1:9091`，
+> **不要打 8923** —— `--target=` 置空时根路径与 `/healthz` 本来就是 500（见 §七）。
+
 ### 5.3 进程反复重启 / 状态停在 `error`
 
 ```bash
@@ -246,8 +249,14 @@ cc_threshold=60 cc_block_time=300`）意味着 **60 次/60 秒即触发，封 30
 # 只看,不改:配置 + 状态 + 产物 + 进程 + 监听 + 规则清单
 curl -s -H "Authorization: Bearer $T" http://127.0.0.1:34567/api/v1/admin/anubis/status | python3 -m json.tool
 docker exec openresty-waf sh -c 'ls -l /opt/om/data/anubis /opt/om/data/human/pages'
-docker exec openresty-waf sh -c 'pgrep -fa "anubis --target"'
-docker exec openresty-waf sh -c 'ss -lntp | grep 8923'
+# 用字符类写法避免匹配到承载它的 `sh -c` 自身（见 §6.2 最后一条）：
+docker exec openresty-waf sh -c 'pgrep -fa "anubis --targe[t]="'
+# 容器里 **没有 `ss` 也没有 `netstat`**（实测 `ss: not found`）—— 用 metrics 端口判活：
+docker exec openresty-waf sh -c 'curl -s -o /dev/null -w "metrics=%{http_code}\n" http://127.0.0.1:9091/metrics'
+# 官方健康检查：必须显式带上我们渲染的 metrics 地址，否则它按内置默认去访问 :9090 → **假阴性**。
+docker exec openresty-waf sh -c '/opt/om/bin/anubis -healthcheck -metrics-bind=127.0.0.1:9091; echo exit=$?'
+# 别用 8923 判活：subrequest 模式下 `--target=` 置空，该端口没有可回源的上游，
+# 直接 curl http://127.0.0.1:8923/ 或 /healthz **就是会返 500**，这是正常而不是故障。
 docker exec openresty-waf sh -c 'find /opt/om -name index.txt -exec cat {} +' | sort
 
 # 语法自检(enabled=false 时也必须通过,靠 upstream 的 down 保名)
@@ -299,6 +308,7 @@ docker exec -i openresty-waf /usr/local/openresty/luajit/bin/luajit - \
 | C-5 | **WebSocket 豁免只在 HTTP/1.1 成立**：nginx 在 h2 上按 RFC 7540 丢弃连接相关头，`$http_upgrade` 为空 | 同一条探针：`--http1.1` → 200（豁免生效），h2 → 307 | 误以为“豁免不工作”。真实浏览器 WS 握手也走 1.1，所以不影响业务，**仅影响测试工况** |
 | C-6 | **选页与 TTL 不内联进规则**（对方案 §5.3 的有意改进）：运行时按 `$om_site_id` + `pages/index.lua` 解析 | 改页全程 Anubis 与 nginx 的 PID 不变（`732/16 -> 732/16`） | —— 若有人把 `SyncPages` 改成 `triggerWafSync`，用例 17 会立刻变红 |
 | C-7 | **C-1 说的是上游码，客户端码由我们自己定**：`emit_html()` 改写成功后显式 `ngx.status = 200` 并打 `X-Om-Challenge: rewritten`；`passthrough()` 保留上游码。于是「客户端看到 200」= 改写生效，「看到 401」= 落进了降级透传 | 同一入口两轮实测：改写成功 = `HTTP/2 200` + `x-om-challenge: rewritten` + 定制 `<title>` 与 marker 各命中 1 次；模板缺占位符时 = `code=401` 且原样输出（用例 21 PASS） | 别把这两态混成一句「挑战页是 401」——那会让人以为定制没生效。**这反而是最快的现场判据** |
+| C-8 | **判活不能看 `:8923`**：subrequest 模式下 `--target=` 置空，该端口没有可回源的上游，`/` 与 `/healthz` 都返 **500**（这是正常）。真正的判据是 `:9091/metrics` → 200，或 `anubis -healthcheck -metrics-bind=127.0.0.1:9091` → 退出码 0；不带 `-metrics-bind` 时它会按内置默认去访问 `:9090`，报 refused 属**假阴性** | 现网回读到的启动行：`--target= --bind=127.0.0.1:8923 --policy-fname=/opt/om/data/anubis/policy.yaml --difficulty=4 --ed25519-private-key-hex-file=… --cookie-expiration-time=168h --cookie-secure=true --cookie-same-site=None --cookie-http-only=false --cookie-dynamic-domain=true --slog-level=INFO --metrics-bind=127.0.0.1:9091`；实测 `healthz8923=500 / root8923=500 / metrics9091=200 / hc_default_exit=1 / hc_bind_exit=0`（`test/artifacts/l2_hc.txt`，工具 `test/scripts/anubis-l2-hc.sh`） | 运维拿 `curl 127.0.0.1:8923/` 的 500 报“Anubis 挂了”；或跑不带参数的 healthcheck 得到假阴性后误重启。另：容器里**没有 `ss` 也没有 `netstat`**（实测 `ss: not found`），本文旧版给的那条已替成上面两种写法 |
 
 运维可直接用的三条快速判定：
 

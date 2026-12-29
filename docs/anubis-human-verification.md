@@ -823,7 +823,9 @@ test/
 > 后者是 §8.3 要求的那条冒烟断言（“任一天启用 `enforce` 的站点，其每个 location 都应能命中
 > `human-*.lua`”）的实现形式：用 `nginx -T` 静态切分而非运行时探测，不依赖任何行为假设。
 > `anubis-local-result.md` / `anubis-test-report.md` / `anubis-improvement.md` 三份结果文档已产出，
-> 其中 L2 因镜像未上线全记 BLOCKED（非 PASS）。
+> 其中 L2 当时因镜像未上线全记 BLOCKED（非 PASS）。**该状态已解除**：干净镜像上线后 29 条
+> 用例已全部执行（含用例 19 的容器重启持久化与 27–29 的性能腿），实测值逐条回填在报告
+> §6.1 / §6.7 / §6.9 / §6.10，并被推翻的早期结论在 §6.10.1 显式作废。
 
 ### 12.1 环境矩阵
 
@@ -867,6 +869,20 @@ docker run --rm om-anubis:local sh -c 'openresty -p /opt/om/nginx -t'
 > `/opt/om/bin/anubis: No such file or directory`（旧镜像不含新阶段，**预期**）。
 > 另实测 `ffi.load("z")` 失败而 `ffi.load("/usr/lib/libz.so.1")` 成功。原始输出全文见
 > `test/anubis-local-result.md` §二。**Anubis 二进制的烘焙本身仍待 G1 补验。**
+>
+> **后续定案（L2）**：那一句已解除。Actions 出的新镜像上靶机后实测：容器内
+> `/opt/om/bin/anubis` 存在、`Anubis v1.29.1`、47,300,768 字节，`openresty -p /opt/om/nginx -t`
+> 通过（取证：`test/artifacts/l2-g1-out.txt` 与报告 §6.7）。
+>
+> 注意 **Anubis 并没有 `-t` 这类配置自检开关**：`policy.yaml` 的有效性是由「进程能起来
+> 并常驻」证明的。现场回读到的启动命令是
+> `--target= --bind=127.0.0.1:8923 --policy-fname=/opt/om/data/anubis/policy.yaml --difficulty=4
+> --ed25519-private-key-hex-file=… --cookie-* --slog-level=INFO --metrics-bind=127.0.0.1:9091`，
+> 而 `/opt/om/bin/anubis -healthcheck -metrics-bind=127.0.0.1:9091` 退出码 **0**；不带该参数时
+> 它按内置默认去访问 `:9090`，会**误判成挂了**（取证：`test/artifacts/l2_hc.txt`，工具
+> `test/scripts/anubis-l2-hc.sh`）。
+> 另：上面的“`gunzip>0` → 主方案”已被现网推翻 —— 模块在，但对
+> `ngx.location.capture` 的子请求不生效，最终按 Plan B 用 Lua FFI zlib（见 §6.6）。
 
 **L0 单测清单（具名断言）**
 
@@ -1094,7 +1110,8 @@ D:\java\Git\usr\bin\ssh.exe -o StrictHostKeyChecking=no root@123.57.29.141 "tr -
 
 ### 15.1 方案本体落盘 `docs/`
 
-用户指定目录。仓库目前**无 `docs/`**（仅 `_ref_openresty-manager/docs/` 是上游官网素材）。
+用户指定目录。**方案批准时仓库并无可入库的 `docs/`**（仅 `_ref_openresty-manager/docs/` 是上游官网素材，
+且整目录被 `.gitignore` 排除）；现在这三个文件已随 §15.2 的例外规则入库。
 
 ```
 docs/
@@ -1123,7 +1140,8 @@ docs/
 > `test/scripts/anubis-l2-perf.py`（仅标准库）闭合并在靶机冒烟通过，真正的前置是**压测授权**；
 > 已在 §12.3 E 组就地纠正。
 >
-> 29 条 L2 用例的实测值与证据文件见 `test/anubis-test-report.md` §6.1 与 §6.7；后者是在
+> 29 条 L2 用例的实测值与证据文件见 `test/anubis-test-report.md` §6.1 与 §6.7（用例 19 在 §6.9、
+> 性能用例 27–29 在 §6.10）；后者是在
 > 含修复的干净镜像（`sha256:10606db58a9c…` / commit `9ed7618`）上、**无任何容器内热修**跑出来的。
 > 克隆本仓库的读者请注意：`test/` 含真实 IP 与默认口令，按测试规范 §6 红线 7 整目录**不入库**，
 > 所以上面点到的测试规范、测试报告、改进计划、本地结果以及 `test/scripts/**`、`test/artifacts/**`
@@ -1167,9 +1185,9 @@ docs/
 | 定制手册 | `docs/anubis-challenge-page.md` | **已产出**（P2.5 完成时落盘，P4 回写 `main.mjs` / `#title` 实测纠正） |
 | 运维手册 | `docs/anubis-runbook.md` | **已产出**（P4：状态页字段、上线路径、回滚、错误码、keep-last-good、排障） |
 | 测试规范 | `test/anubis-test-spec.md` | **已落盘**（环境矩阵 / 门禁 G1 / L0–L1 清单 / 29 条 L2 用例 / 报告与改进计划格式） |
-| 测试脚本 | `test/scripts/anubis-*.{sh,py,lua}` + `test/fixtures/anubis-page.html` | **已全部落盘**（P4）：env-check / run-g1 / setup / verify / page-verify / teardown / rewrite-test.lua / config-audit.py + 基线 fixture |
-| 本地结果 | `test/anubis-local-result.md` | **已产出**（L0 全绿 97 PASS/0 FAIL + G1b 原始输出 + 68/0 离线断言 + 偏差清单） |
-| **测试报告** | `test/anubis-test-report.md` | 已产出（固定结构见 §12.4）；**L2 全量 BLOCKED**，待新镜像上线后把实测值逐条替回 |
-| **改进计划** | `test/anubis-improvement.md` | 已产出（分级规则见 §12.4）；P0/P1 本轮已关，P3 调参项**有意不在无数据时改默认值** |
+| 测试脚本 | `test/scripts/anubis-*.{sh,py,lua}` + `test/fixtures/anubis-page.html` | **已全部落盘**（P4）：env-check / run-g1 / setup / verify / page-verify / teardown / rewrite-test.lua / config-audit.py + 基线 fixture；实测过程中还长出 `anubis-l2-*` 取证/回归套件（清单见 `test/anubis-test-spec.md` §5） |
+| 本地结果 | `test/anubis-local-result.md` | **已产出**（L0 全绿 97 PASS/0 FAIL + G1b 原始输出 + 68/0 离线断言 + 偏差清单；§九 补上性能用例的本地视角与作废判据） |
+| **测试报告** | `test/anubis-test-report.md` | 已产出（固定结构见 §12.4）；**L2 已全部执行**：observe / enforce / D 组专项 / 用例 19 / 性能 27–29 均已回填实测值（§6.1、§6.7、§6.9、§6.10），早先被推翻的冒烟值已在 §6.10.1 显式作废 |
+| **改进计划** | `test/anubis-improvement.md` | 已产出（分级规则见 §12.4）；P0/P1 本轮已关，P3 调参项**有意不在无数据时改默认值**；L2 又长出 I-19~I-23 与 T-6（含一条证据未归档的流程缺陷） |
 | 代码 | §十一 表内文件 | **P0→P4 全部落地**（本地 `go vet` / `go build` / `go test ./pkg/...` 全绿，97 PASS / 0 FAIL） |
 | 面向用户 | `README_CN.md`、`PUBLISH.md` | **已产出**（P4，§9.3 两节：人机验证 + 定制挑战页；`README.md` 同步英文镜像） |
