@@ -285,3 +285,83 @@ body{flex-direction:column}
 它会随 `#om-challenge-css` 下发，优先级足够，且同样实时生效、零 reload。
 根治方案（仅当 `body_top`/`body_foot` 非空时由渲染层自动追加该规则）记在
 `test/anubis-improvement.md` 的 I-18；鉴于改版式属于产品决策，本轮先不擅自动官方观感。
+
+---
+
+## 十、上线前必查：管理面板暴露面（与 Anubis 无关，但 L2 实测撞上了）
+
+> 本节不属于人机验证能力，但是它是本轮唯一发现的 **P0** 运维风险（改进项 I-20）。
+> 人机验证本身可以把站点挡得很紧，而管理面板敞开在公网上——防护就失去意义了，所以放在本手册而不是另开文档。
+
+### 10.1 三分钟自检
+
+在宿主机上执行（只读，不改任何状态）：
+
+```bash
+grep listen <DataDir>/config.json          # 期望 127.0.0.1:34567；实际默认是 ":34567"
+ss -lntp | grep 34567                       # "*:34567" = 所有网卡；“0.0.0.0”同义
+iptables -S | grep -c 34567                 # 0 = 没有任何防火墙规则在保护它
+docker inspect -f '{{.HostConfig.NetworkMode}}' openresty-waf   # host 意味着容器直接绑宿主机网卡
+```
+
+再从**手机热点或另一台机器**（不要只在本机试）跑一次：
+
+```powershell
+Test-NetConnection <公网IP> -Port 34567      # True 就是可达
+Invoke-WebRequest http://<公网IP>:34567/ -UseBasicParsing   # 200 就是面板已开放
+```
+
+本轮实测结果（靶机 123.57.29.141，2026-12-29）：
+
+```
+ss -lntp      -> LISTEN 0 4096 *:34567 *:* users:(("oms",pid=3116844,fd=8))
+iptables -S   -> 0 条相关规则
+config.json   -> "listen": ":34567"
+NetworkMode   -> host
+本机外网复核  -> TcpTestSucceeded=True  HTTP=200 LEN=413
+```
+
+### 10.2 为什么默认会这样
+
+`pkg/config/config.go:23` 首次启动写死的默认值是 `Listen: ":34567"`（host 部分为空 = 所有网卡），
+`main.go:83` 直接 `e.Start(config.Cfg.Listen)`。配上 `deploy/docker-compose.yml` 的
+`network_mode: host`，公网 IP 就直接落在这个监听上。另外三个叠加因素：
+
+| 风 | 位置 | 说明 |
+|---|---|---|
+| 明文 HTTP | 无 TLS 监听 | 登录口令与 JWT 在链路上裸奔 |
+| 默认口令写在登录页 | `frontend/web/src/views/Login.vue:38` | 未登录就能看到 `admin / Passw0rd!`，不用猜 |
+| 登录无限流/无锁定 | `pkg/web/users.go:21-49`、`pkg/web/web.go:87` | 无失败计数、无退避、没挂 Echo `RateLimiter`（密码哈希与 OTP 本身没问题）|
+
+### 10.3 收敛手法（无需改代码、无需重新出镜像）
+
+```bash
+# 1) 收窄监听（改完必须重启才生效，所以这是破坏性动作，请先取得变更许可）
+sed -i 's/"listen": ":34567"/"listen": "127.0.0.1:34567"/' <DataDir>/config.json
+docker compose -f deploy/docker-compose.yml restart
+
+# 2) 验证确实只听回环，且服务仍健康
+ss -lntp | grep 34567                 # 应为 127.0.0.1:34567
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:34567/   # 仍应 200
+```
+
+并从**外网**再确认一次收敛确实生效（这条是 Windows PowerShell，不要进 bash 跑）：
+
+```powershell
+Test-NetConnection <公网IP> -Port 34567      # 应变回 False
+```
+
+收窄后人工管理改走 SSH 隧道，体验不变：
+
+```bash
+ssh -L 34567:127.0.0.1:34567 root@<host>     # 然后本地浏览器打开 http://127.0.0.1:34567
+```
+
+若因业务必须保留公网访问，至少做完三件：云安全组限制源 IP 白名单；把它放到已有 HTTPS
+站点后面反代（不要直接给 34567 签证书）；先登录并改掉默认口令，再关掉“新建站点”类能力。
+
+### 10.4 与现有测试集的关系
+
+`test/scripts/` 下的 `anubis-*.py` / `anubis-*.sh` 全部写的是 `http://127.0.0.1:34567`，**在宿主机上从
+回环发出**，所以 10.3 的收敛不会弄坏任何用例。但反过来：它们能跑**并不证明**只听回环。
+写“仅监听回环”这类断言前，请先看 `ss -lntp`。

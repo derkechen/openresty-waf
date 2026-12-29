@@ -834,8 +834,17 @@ test/
 | **L2** | 远程测试服务器 `123.57.29.141`（容器 `openresty-waf`，域名 `waf.boyu.site`，host 网络） | 端到端、真实浏览器解 PoW、持久化/重启、负载 | 代码已推 main 并由 Actions 出镜像；严格按 `ssh-access.md` 姿势 |
 
 远程环境两条必须知道的现状：
-- 控制面 `127.0.0.1:34567`（仅回环），登录 `admin/Passw0rd!`；`/opt/om` 只在容器内，读写要 `docker exec openresty-waf sh -c '...'`。
+- 控制面监听 `:34567`，登录 `admin/Passw0rd!`；`/opt/om` 只在容器内，读写要 `docker exec openresty-waf sh -c '...'`。
 - 该现网**已常驻启用 28 条安全集**（`waf-test-spec.md §6/§10`），人机验证测试在其之上叠加，不得因测试把现网拦死。
+
+> ⚠️ **上一条本段原文写的是「`127.0.0.1:34567`（仅回环）」，L2 实测证明这是错的**，已纠。实际：
+> `ss -lntp` 显示 `*:34567`、`iptables -S` 无相关规则、`config.json` 为 `"listen": ":34567"`、
+> 容器 `network_mode: host`，从外网 `Invoke-WebRequest http://<pub>:34567/` 拿到 **HTTP 200**。
+> 即管理面板在公网上以明文 HTTP 直接可达，且登录页会把默认账号口令印在屏幕上
+> （`frontend/web/src/views/Login.vue:38`）、`login` 无速率限制（`pkg/web/users.go:21-49`）。
+> 这是与本需求无关、但早于本需求就存在的问题，优先级最高——自检与收敛手法见 `anubis-runbook.md` 第十节，
+> 登记为改进项 I-20（P0）。它也给本方案留了一条方法论：**“只能从回环访问”必须用 `ss -lntp`
+> 取证，不能靠“脚本能跑”推定。**
 
 ### 12.2 L0/L1 — 开发完成后的本地测试
 
