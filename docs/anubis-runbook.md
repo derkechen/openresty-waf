@@ -145,7 +145,11 @@ curl -s -H "Authorization: Bearer $T" http://127.0.0.1:34567/api/v1/admin/anubis
 2. **`/.om-challenge/` 是否被 WAF 自己拦了** → 该 location 必须不 `include waf_access.conf`。若你给站点加了自定义 location 覆盖了它,`nginx -T | grep -A5 om-challenge` 看一眼。
 3. **`Set-Cookie` 在改写层丢了** → 会被 Anubis 判定为「无 Cookie 能力」。定制手册第 7 节的排查命令可查。
 4. **刚改过难度/算法** → Anubis 的 pass JWT 里带 `rule.Hash()`,规则一变,已通过的客户端要重新解一次。**这是设计,不是缺陷。**
-5. **1/64 随机 DENY** → 客户端 `Accept-Encoding` 不含 `gzip` 时 Anubis 会随机直接拒绝。改写层为此同时走了 `gunzip on` 与 Lua FFI zlib 两条路;若你在链路前面还有一层 CDN/反代剥掉了这个头,就会出现偶发的「挑战页变成拒绝页」。
+5. **1/64 随机 DENY** —— 并且与**压缩开关是同一个谓词**：`lib/http.go` 的随机 DENY 门与
+   `internal/gzip.go` 的压缩开关都读 `strings.Contains(Accept-Encoding, "gzip")`。取页子请求
+   因此**强行带 `Accept-Encoding: gzip`**（不存在「既避开 DENY 又不压缩」的头取值），
+   解压由改写层的 Lua FFI zlib 完成。若你在链路前面还有一层 CDN/反代剥掉了这个头，
+   就会出现偶发的「挑战页变成拒绝页」。
 
 ### 5.6 改了挑战页没变化
 
@@ -160,6 +164,9 @@ docker exec openresty-waf sh -c 'grep -c "site-<id>" /opt/om/data/human/pages/in
 - 文件 mtime 没变 → `page_sync=disk`,磁盘为准,后台保存不覆盖(这是特性)。改回 `db` 立即重盖。
 - 文件变了但页面没变 → 还没过 `page_cache_ttl`;或该站点策略已 `off`(没有入口指向 `/.om-challenge/`)。
 - `index.lua` 里没有这个站点 → 选页只看 `pages` 表,磁盘上残留的 `.html` 不会造成幽灵页面。
+- 以上都正常却仍像没生效 → 看 `error.log` 里 `[om_challenge_page.lua]` 的降级原因,每条 passthrough
+  都留了 tag:`loc`(丢了外域 Location)/ `body`(上游空 body)/ `status`(状态码不可改写)
+  / `select`(没选中可用页,会带 `site_id` 与 `rewrite` 值)。实测改页到全量生效 **18–25ms**。
 
 ### 5.7 态势页看不到人机验证事件
 
@@ -220,5 +227,61 @@ docker exec -i openresty-waf /usr/local/openresty/luajit/bin/luajit - \
 2. **只定制挑战页,不定制 DENY/错误页**:拒绝走 `check 403` → 项目既有拦截页;Anubis 的 `/~error` 类页面在 subrequest 模式下不在链路上。
 3. **不接 Anubis 自带 metrics(`:9091`)进面板**,不引入 `store: bbolt/s3/valkey`,不做 honeypot/WEIGH 面板 —— 都是 v2 扩展点。
 4. **`policy_preset=default` 有越域风险**:导入的官方规则不限定 `host`,会对所有**到达 Anubis** 的请求生效。因为只有启用的站点会调 check,影响可控,但启用前建议按 §12.3 用例 10 实测一遍。
+   实测参考:该预置里 `Scrapy/2.9` 才是 **DENY(403)**;`python-requests/2.31.0` 是 **CHECK(307)** ——
+   拿后者当「预置能拦爬虫」的证据会得到反向结论。
 5. **挑战页定制与 Anubis 版本耦合**:`native`/`custom` 都依赖「挑战数据内联在 `<head>`」这个实现细节。升级 Anubis 后即便页面还能打开,定制样式也可能静默降级(只留一条 WARN)。
 6. **assets 没有上传 UI**:v1 靠挂卷或 `docker cp`。
+
+---
+
+## 九、L2 实测确认的运行时契约（2026-12-29，Anubis v1.29.1）
+
+这几条都是方案原稿没写、只能从现网逼出来的。改 `anubis.lua` / `om_challenge_page.lua`
+之前先把它当需求读一遍，否则很容易“代码看起来对、链路就是不通”。
+
+| # | 契约 | 实测证据 | 违反后的现象 |
+|---|---|---|---|
+| C-1 | **上游 Anubis 返回的挑战页是 `401`，不是 `200`**（`status_codes.CHALLENGE`）。改写层的可改写集合必须是 `{200, 401}`；`403`（DENY）仍原样透传 | 直连 `:8923/` 与经 nginx 的 `/.within.website/?redir=` 都回 `401 + 完整挑战 HTML` | 定制静默不生效，客户端拿到官方裸页，零日志 |
+| C-2 | **`gunzip on` 对 `ngx.location.capture` 子请求无效**（它只作用于当前请求自己的过滤器链） | 子请求 body 首四字节恒为 `1f 8b 08 00`；改用 FFI zlib 后 D 组 29/30 条全绿 | 改写层永远匹配不上 HTML，降级也不可读 |
+| C-3 | **`res.header` 的键是小写** | `res.header["Set-Cookie"]` 恒为 nil 且不报错；统一走 `hdr()` 后用例 18/24 PASS | 挑战 Cookie 静默丢，用户解不完；`Location` 丢造成 redir 闭环断 |
+| C-4 | **`ngx.re.find` 第 4 参 `ctx` 必须是 table**，捕获组序号是第 5 参 | 传 number 直接 raise；而 `waf.run()` 有意不包 pcall（否则吞掉 `ctx.block` 的 `ngx.exit`）→ **整站 500** | 一条写错的豁免正则把整个站点打挂 |
+| C-5 | **WebSocket 豁免只在 HTTP/1.1 成立**：nginx 在 h2 上按 RFC 7540 丢弃连接相关头，`$http_upgrade` 为空 | 同一条探针：`--http1.1` → 200（豁免生效），h2 → 307 | 误以为“豁免不工作”。真实浏览器 WS 握手也走 1.1，所以不影响业务，**仅影响测试工况** |
+| C-6 | **选页与 TTL 不内联进规则**（对方案 §5.3 的有意改进）：运行时按 `$om_site_id` + `pages/index.lua` 解析 | 改页全程 Anubis 与 nginx 的 PID 不变（`732/16 -> 732/16`） | —— 若有人把 `SyncPages` 改成 `triggerWafSync`，用例 17 会立刻变红 |
+| C-7 | **C-1 说的是上游码，客户端码由我们自己定**：`emit_html()` 改写成功后显式 `ngx.status = 200` 并打 `X-Om-Challenge: rewritten`；`passthrough()` 保留上游码。于是「客户端看到 200」= 改写生效，「看到 401」= 落进了降级透传 | 同一入口两轮实测：改写成功 = `HTTP/2 200` + `x-om-challenge: rewritten` + 定制 `<title>` 与 marker 各命中 1 次；模板缺占位符时 = `code=401` 且原样输出（用例 21 PASS） | 别把这两态混成一句「挑战页是 401」——那会让人以为定制没生效。**这反而是最快的现场判据** |
+
+运维可直接用的三条快速判定：
+
+```bash
+# 改写层到底有没有在跑?(有行 = 在跑;再看 tag 知道为什么降级)
+docker exec openresty-waf sh -c 'tail -n 300 /opt/om/nginx/logs/error.log | grep challenge_page'
+
+# 拿到的到底是不是 gzip?(1f 8b = 解压链路没生效)
+curl -sk --http1.1 -o /tmp/p.html -D- -m 15 --interface 127.0.0.81 \
+  -H 'Host: your.site' -H 'Accept-Encoding: ' \
+  'https://127.0.0.81/.om-challenge/?redir=https://your.site/index.html' | head -6
+xxd /tmp/p.html | head -1
+
+# 三态一次分清:200+rewritten=定制生效 / 401=降级透传 / 403=DENY(不该出现在这条路径上)
+# 顺带看 Set-Cookie 在不在——它在,就说明 C-3(小写 header 键)那个坑没复发。
+curl -sk -o /dev/null -D- -m 15 --interface 127.0.0.81 -H 'Host: your.site' \
+  -H 'Accept-Encoding: identity' \
+  'https://127.0.0.81/.om-challenge/?redir=https://your.site/index.html' \
+  | grep -iE '^HTTP|^x-om-challenge|^set-cookie|^cache-control'
+```
+
+### 9.1 定制内容跟主卡片并排了（对应改进计划 I-18）
+
+官方页的内联样式写的是 `body, html { height:100%; display:flex; justify-content:center;
+align-items:center }`——**没写 `flex-direction`**，默认就是 `row`。于是 `body_top` / `body_foot`
+注入后会成为 `<main>` 的同级 flex 项，**排在卡片左右而不是上下**，还会把卡片挤得偏离屏幕中心。
+注入本身没失败（DOM 里有、样式也生效了），纯粹是父容器轴方向的问题。
+
+不改代码的规避：在挑战页编辑器的「自定义 CSS」里补一句
+
+```css
+body{flex-direction:column}
+```
+
+它会随 `#om-challenge-css` 下发，优先级足够，且同样实时生效、零 reload。
+根治方案（仅当 `body_top`/`body_foot` 非空时由渲染层自动追加该规则）记在
+`test/anubis-improvement.md` 的 I-18；鉴于改版式属于产品决策，本轮先不擅自动官方观感。
