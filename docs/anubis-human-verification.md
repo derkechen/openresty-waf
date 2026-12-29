@@ -957,9 +957,13 @@ D:\java\Git\usr\bin\ssh.exe -o StrictHostKeyChecking=no root@123.57.29.141 "tr -
 
 | # | 用例 | 期望与证据 |
 |---|---|---|
-| 27 | 挑战页吞吐 | `hey -z 60s -c 100` 打 `/.om-challenge/`（带 `Accept-Encoding: gzip`）→ 记录 P50/P95/错误率；容器 CPU/RSS 峰值 |
+| 27 | 挑战页吞吐 | `-c 100 -d 60` 打 `/.om-challenge/`（带 `Accept-Encoding: gzip`）→ 记录 P50/P95/错误率；容器 CPU/RSS 峰值。**工具不限定 `hey`**：靶机没装，已备 `test/scripts/anubis-l2-perf.py`（仅标准库，冒烟已通过） |
 | 28 | 难度曲线 | `difficulty` 4 / 6 / 8 各测：服务端校验耗时与 CPU、浏览器端解题 wall time → 得出 **UI 推荐上限**写回文档 |
-| 29 | check 子请求开销 | `enforce` 且已持 pass Cookie 时，`hey -z 30s -c 100` 对比开关前后的 QPS 与 P95（这是每请求都会发生的价格） |
+| 29 | check 子请求开销 | `enforce` 且已持 pass Cookie 时，`-c 100 -d 30` 对比开关前后的 QPS 与 P95（这是每请求都会发生的价格） |
+
+> **这三条的前置是授权，不是工具**。原稿把它们记成“宿主机缺 `hey`”导致的结构性阻塞，判断有误：
+> 靶机是公网机且常驻其它站点，且回环 IP 不在「高频错误防护」的豁免表内（见改进计划 I-5），
+> `-c 100 -d 60` 完全可能把测试 IP 自己封掉、顺带影响同机业务。所以首次实测建议 `-c 20 -d 15`。
 
 **红线（继承 `waf-test-spec.md §10` 并追加）**
 
@@ -1059,8 +1063,15 @@ docs/
 > ③ `body_top` / `body_foot` 会与主卡片**并排**而不是上下（官方 `body` 是 `display:flex` 且未写
 > `flex-direction`），已在定制手册给出 `body{flex-direction:column}` 规避，根治方案记 I-18。
 >
+> ④ 性能用例 27–29 的阻塞原因被误记为“缺 `hey`”—— 工具缺口已用
+> `test/scripts/anubis-l2-perf.py`（仅标准库）闭合并在靶机冒烟通过，真正的前置是**压测授权**；
+> 已在 §12.3 E 组就地纠正。
+>
 > 29 条 L2 用例的实测值与证据文件见 `test/anubis-test-report.md` §6.1 与 §6.7；后者是在
 > 含修复的干净镜像（`sha256:10606db58a9c…` / commit `9ed7618`）上、**无任何容器内热修**跑出来的。
+> 克隆本仓库的读者请注意：`test/` 含真实 IP 与默认口令，按测试规范 §6 红线 7 整目录**不入库**，
+> 所以上面点到的测试规范、测试报告、改进计划、本地结果以及 `test/scripts/**`、`test/artifacts/**`
+> 只存在于实施者的磁盘上。仓库内可自证的部分是本文件与 `anubis-runbook.md`、`anubis-challenge-page.md`。
 
 ### 15.2 ✅ `.gitignore` 冲突（已解决，方案 B 已采用）
 
