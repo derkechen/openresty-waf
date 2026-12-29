@@ -1044,7 +1044,11 @@ D:\java\Git\usr\bin\ssh.exe -o StrictHostKeyChecking=no root@123.57.29.141 "tr -
   （`curl` cookie jar 碰上 `--cookie-dynamic-domain=true` 的 `Domain=boyu.site` 全丢 + 用 `sh`
   跑了依赖 `$RANDOM` 的 bash 脚本）。现已有 `test/scripts/anubis-l2-pow.py`（仅标准库、自拼
   `Cookie` 头、自带 PoW 求解、输出头带 `anubis --version`）采到真值。教训凝为 **I-26**：
-  四个“不报错、只把结论变成假的”工装缺陷。
+  六个“不报错、只把结论变成假的”工装缺陷。其中后两个是收尾清理时当场揪出的：
+  ① 清理脚本的点名名单靠人记，漏了 25 个残留而自校验的 grep 模式也恰好匹不到；② 远端命令外层
+  用 PowerShell 双引号包时反斜杠会被吃掉，`tr -d "\r"` 实际删的是**字母 r**（`rm`→`fm`、
+  `grep`→`gep`），叠加脚本自己的 `2>/dev/null` 后，它能一路打印 `TMP_CLEAN_DONE` 而一个文件没删。
+  约定：上传脚本走“本地落 LF → scp → 两侧比 md5/字节数 → 直接 `sh`”，收尾必须打全量清单。
 - **I-27**（流程，本轮现网实发）：切档腿各自把“进腿前的工况”当基线硬编码进复位分支，
   于是 `anubis-l2-perf29.sh` 把上一取证窗口的临时 `enforce` 当成基线写了回去，现网在无人打算的
   `enforce` 下待了近 20 分钟而文档已先写了“已复位”（报告 §6.13.2）。约束：复位目标只能来自

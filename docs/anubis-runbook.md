@@ -256,7 +256,8 @@ cc_threshold=60 cc_block_time=300`）意味着 **60 次/60 秒即触发，封 30
   无法判断进度。
 - **远端命令里不要写 shell 控制流，也不要写中文**。从 PowerShell 过 ssh 时，内联 `for` / `set --` / `if`
   会把远端 bash 打成 `unexpected EOF`，嵌套转义双引号与中文字符会报“No such file or directory”
-  或“字符串缺少终止符”。做法：落成一个 `.sh` 文件 → scp → `tr -d '\r'` → 跑，远端只发 ASCII。
+  或“字符串缺少终止符”。做法：落成一个 `.sh` 文件 → scp → 跑，远端只发 ASCII（要不要在远端做
+  `tr -d '\r'` 请先看下面“反斜杠会被吃掉”那条）。
 - **`pgrep -f` / `pkill -f` 会匹配到承载它自己的那条命令行**，两边都会，但成因不同（本轮实测）：
   宿主机是 procps-ng 4.0.4，`sh -c "pgrep -af zzselfmatchq"` 直接打印出它自己的 PID（`3250176 sh -c pgrep -af …`）；
   容器里是 BusyBox v1.38.0，`sh -c 'echo self=$$; pgrep -f zzmarkerA'` 同样回 `self=908` → `908`，而
@@ -269,6 +270,14 @@ cc_threshold=60 cc_block_time=300`）意味着 **60 次/60 秒即触发，封 30
   文件到 `root@host:/tmp/` 会 **静默不传（exit 0）**，还在远端留下 `test\scripts\anubis-verify.sh`
   这类带反斜杠的字面文件名。本轮“D 组命令看起来卡死”的真因就是上一轮的 scp 从未成功而无人察觉。
   写法：一个文件一条 `scp`，传完用 `wc -c` 回读大小再跑。
+- **反斜杠会被 PowerShell 的引号链吃掉，把远端命令静默改坏**（本轮实测，代价是一整轮假清理）。
+  外层用双引号包远端命令时，`tr -d "\r"` 送到 tr 手里只剩一个裸 `r`，于是删的是**字母 r**：脚本里的
+  `rm` 变 `fm`、`grep` 变 `gep`；`fm: command not found` 又被脚本自己的 `2>/dev/null` 吞掉，结果
+  脚本一路跑到 `TMP_CLEAN_DONE` 而 31 个待删文件**一个没少**。三个口径：① 远端命令一律用**单引号**
+  包外层（`$()` 在双引号里还会被 PowerShell 本地展开，报“`<` 运算符是为将来使用而保留的”）；
+  ② 能用“本地落 LF + 两侧比 md5/字节数”就不要在远端做 CRLF 转换，本轮凭据
+  `d7bbbec9e8b603eff74900fedea4946d / 2212B` 两侧一致；③ **工装的收尾打印必须是全量清单而不是
+  过滤后的结果** —— 正是这条把上面的静默失败捉出来的（完整证据 `test/artifacts/l2_tmpclean_final.txt`）。
 - **改工况的腿必须自己带 `BEFORE` 快照，且“复位完成”不由脚本自己声称**（I-27，本轮现网实发）。
   现网基线是 `observe` 而不是 `off`，但 `anubis-l2-perf29.sh` 把复位目标硬编码成了 `enforce`
   （它进腿前的工况恰好是上一腿临时切的），于是“RESTORE_DONE”打印了，现网却留在无人打算的
