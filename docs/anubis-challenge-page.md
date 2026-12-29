@@ -47,6 +47,20 @@ warning，不会让你以为"保存了怎么没变"）。
 | `body_foot` | 插在 `</body>` 之前（版权、备案号） |
 | `css` | 包成 `<style id="om-challenge-css">`，**排在 Anubis 自带样式之后**，因此同优先级选择器覆盖得到 |
 
+> **实测限制（Anubis v1.29.1，请务必知道）**：官方页的内联样式是
+> `body, html { height:100%; display:flex; justify-content:center; align-items:center }`，
+> 但**没写 `flex-direction`**（默认就是 `row`）。所以 `body_top` / `body_foot` 注入后确实进了
+> DOM、样式也生效，却会与 `<main>` 成为**同级 flex 项并排显示**（落在卡片左侧），并把卡片
+> 挤偏离屏幕中心——不是插错了位置，是父容器的轴向问题。恢复直觉布局只需在 `css` 里补一句：
+>
+> ```css
+> body{flex-direction:column}
+> ```
+>
+> 已用真实浏览器实测该写法有效（取证见 `test/anubis-test-report.md` §6.7）。由渲染层自动
+> 追加该规则的方案记在 `test/anubis-improvement.md` 的 I-18；因为它要改官方默认版式、
+> 影响已有用户的观感，本轮不擅自动代码。
+
 选它的理由：Anubis 的挑战页把一个 `<head>` 里的东西当协议用（见 §5），
 native 不动这些节点，升级 Anubis 时最不容易坏。
 
@@ -252,4 +266,5 @@ docker cp logo.png openresty-waf:/opt/om/data/human/assets/logo.png
    `<h1 id="title">` 由 Anubis 自己的 `main.mjs` 反复 `innerHTML=` 改写（用来播报
    “正在计算 / 需要 JS / 依赖缺失”），静态插进去也会被运行时覆盖——这不是实现漏改，
    而是那个节点归 JS 所有。要换大标题文案，请用 custom 模式自己写头部，或在 `css`
-   里 `#title{display:none}` 后用 `body_top` 放自己的标题。
+   里 `#title{display:none}` 后用 `body_top` 放自己的标题（走这条时请同时加
+   `body{flex-direction:column}`，否则你的标题会和卡片并排——原因见上文 native 字段表的实测限制）。

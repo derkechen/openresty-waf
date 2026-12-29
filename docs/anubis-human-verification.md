@@ -1051,6 +1051,16 @@ docs/
 > §6.6（`main.mjs` 与 `title` 语义、缺占位符前置校验）、§6.6 gzip 段（G1b 定案与 `ffi.load("z")` 事实）、
 > §9.1（release 资产名与目录结构、最终采用 b)+c) 而非 a)+c)）、§12.0（脚本已全部落盘）、
 > §12.2（G1 = BLOCKED 与 G1b 三项输出、离线断言 68/0）。
+>
+> L2 现网复验后又补三条，它们都是**方案原稿推错、只能从真机逼出来**的：
+> ① gzip 主方案被推翻，真正在解压的是 Lua FFI zlib（§6.6 已就地纠正）；
+> ② 挑战页的 `401` 是**上游码**，客户端码由 `emit_html()` 主动置 `200` 并打 `X-Om-Challenge: rewritten`
+> —— 于是“客户端拿到 200 还是 401”反而成了判定定制是否生效的最快现场依据（见 runbook §九 C-1 / C-7）；
+> ③ `body_top` / `body_foot` 会与主卡片**并排**而不是上下（官方 `body` 是 `display:flex` 且未写
+> `flex-direction`），已在定制手册给出 `body{flex-direction:column}` 规避，根治方案记 I-18。
+>
+> 29 条 L2 用例的实测值与证据文件见 `test/anubis-test-report.md` §6.1 与 §6.7；后者是在
+> 含修复的干净镜像（`sha256:10606db58a9c…` / commit `9ed7618`）上、**无任何容器内热修**跑出来的。
 
 ### 15.2 ✅ `.gitignore` 冲突（已解决，方案 B 已采用）
 
