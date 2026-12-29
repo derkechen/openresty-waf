@@ -1,6 +1,7 @@
 package waf
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -105,55 +106,31 @@ func Sync(node db.WafNode) (*db.WafSyncState, error) {
 	files := Render(node, bindings, sites, siteList, certs, policies, rulesByPolicy, acfg)
 	fp := Fingerprint(files)
 
+	targets := nodeTargets(node)
+
 	state := db.WafSyncState{}
 	_ = state.GetByNode(node.ID)
-	if state.Fingerprint == fp && state.Result == "ok" {
-		// 无变化,跳过写文件与 reload;但仍要保证 Anubis 进程处于期望态(内部幂等)。
+	if state.Fingerprint == fp && state.Result == "ok" && !hasDeployDrift(files, targets) {
+		// 内容、指纹、磁盘三方都一致才允许早退;跳过写文件与 reload。
+		// 但仍要保证 Anubis 进程处于期望态(内部幂等)。
 		if err := ensureAnubis(); err != nil {
 			log.Warnf("waf sync node %d: anubis ensure: %v", node.ID, err)
 		}
 		return &state, nil
 	}
 
-	cfgTarget := NewFileTarget(node.ConfigDir, node.ReloadCmd)
-	// 仅当配置了独立证书目录时才同步证书;
-	// 本地引擎(OM 自身 OpenResty)的单容器部署中,证书已由 OM 直接落盘。
-	var acmeTarget *FileTarget
-	if node.AcmeDir != "" {
-		acmeTarget = NewFileTarget(node.AcmeDir, "")
-	}
-	// 人机验证产物只在本地引擎节点落盘(远端节点不跑 Anubis 进程)。
-	var anubisTarget, nginxTarget *FileTarget
-	if isLocalEngineNode(node) {
-		anubisTarget = NewFileTarget(util.AnubisDir, "")
-		// anubis.conf 必须落在 nginx 的 conf 目录(站点模板的 include anubis.conf 处在全局层)。
-		nginxTarget = NewFileTarget(util.NginxDir+"conf", "")
-	}
-
 	newState := db.WafSyncState{NodeId: node.ID, Fingerprint: fp, SyncedAt: time.Now()}
 
 	for _, f := range files {
-		t := cfgTarget
-		switch {
-		case f.Cert:
-			if acmeTarget == nil {
-				continue
-			}
-			t = acmeTarget
-		case f.Anubis:
-			if anubisTarget == nil {
-				continue
-			}
+		t := targets.pick(f)
+		if t == nil {
+			continue
+		}
+		if f.Anubis {
 			// 写新策略前先留存上一份,供 keep-last-good 回滚(见 pkg/anubis)。
-			if err := snapshotLastGood(anubisTarget, f.Rel); err != nil {
+			if err := snapshotLastGood(t, f.Rel); err != nil {
 				log.Warnf("waf sync: snapshot %s: %v", f.Rel, err)
 			}
-			t = anubisTarget
-		case f.Nginx:
-			if nginxTarget == nil {
-				continue
-			}
-			t = nginxTarget
 		}
 		if err := t.Write(f.Rel, f.Data); err != nil {
 			newState.Result = "error"
@@ -164,14 +141,14 @@ func Sync(node db.WafNode) (*db.WafSyncState, error) {
 	}
 
 	// 清理已不再下发的派生文件(漂移收敛)。
-	if err := cleanup(cfgTarget, acmeTarget, files); err != nil {
+	if err := cleanup(targets.cfg, targets.acme, files); err != nil {
 		log.Warnf("waf sync cleanup node %d: %v", node.ID, err)
 	}
 
 	// 热生效:优先用节点自定义 reload 命令;为空则用本地引擎原生 reload。
 	var reloadErr error
 	if node.ReloadCmd != "" {
-		reloadErr = cfgTarget.Reload()
+		reloadErr = targets.cfg.Reload()
 	} else if reloadFn != nil {
 		reloadErr = reloadFn()
 	}
@@ -247,6 +224,77 @@ func cleanup(cfg, acme *FileTarget, desired []renderedFile) error {
 		return nil
 	}
 	return pruneDir(acme, "certs", keepAcme, true)
+}
+
+// deployTargets 汇总一个节点的四个落点。用结构体而不是四个位置参数,
+// 是为了让「写入」与「早退前的磁盘校验」共用同一份归属判定 —— 两处口径一旦分叉,
+// 就会出现「校验说没漂、写入却落到别处」这类更难查的缺陷。
+type deployTargets struct {
+	cfg    *FileTarget // 引擎规则目录(node.ConfigDir)
+	acme   *FileTarget // 独立证书目录,为空表示证书由 OM 直接落盘
+	anubis *FileTarget // 人机验证策略目录,仅本地引擎
+	nginx  *FileTarget // nginx conf 目录(anubis.conf),仅本地引擎
+}
+
+// nodeTargets 按节点构造落点集合。人机验证产物只在本地引擎节点落盘
+// (远端节点不跑 Anubis 进程,装了也只会每个请求 fail-open)。
+func nodeTargets(node db.WafNode) deployTargets {
+	t := deployTargets{cfg: NewFileTarget(node.ConfigDir, node.ReloadCmd)}
+	// 仅当配置了独立证书目录时才同步证书;
+	// 本地引擎(OM 自身 OpenResty)的单容器部署中,证书已由 OM 直接落盘。
+	if node.AcmeDir != "" {
+		t.acme = NewFileTarget(node.AcmeDir, "")
+	}
+	if isLocalEngineNode(node) {
+		t.anubis = NewFileTarget(util.AnubisDir, "")
+		// anubis.conf 必须落在 nginx 的 conf 目录(站点模板的 include anubis.conf 处在全局层)。
+		t.nginx = NewFileTarget(util.NginxDir+"conf", "")
+	}
+	return t
+}
+
+// pick 返回该产物应落到的 target;nil 表示本节点不下发它。
+func (t deployTargets) pick(f renderedFile) *FileTarget {
+	switch {
+	case f.Cert:
+		return t.acme
+	case f.Anubis:
+		return t.anubis
+	case f.Nginx:
+		return t.nginx
+	default:
+		return t.cfg
+	}
+}
+
+// hasDeployDrift 在走早退分支之前,按磁盘实际内容复核一遍已下发的派生产物。
+//
+// 为什么指纹不够:本地引擎的 config_dir(/opt/om/nginx/lua)与 nginx conf 目录都
+// 烘焙在镜像层里 —— compose 只挂载 om_data / om_acme / om_logs / om_sites。容器重建
+// 或升级后这两个目录回到出厂内容,而 WafSyncState 记在 om_data 卷的 data.db 里,
+// 指纹仍然匹配。只看指纹会让同步器(启动时的 RebuildAll、cron 兜底、后台「立即下发」
+// 全都在内)永远走早退分支:om_waf/ 被清空、anubis.conf 退回 "server ... down;",
+// 而后台仍显示「下发正常」—— 数据面无规则、挑战入口 502(enforce 下则因 fail-open
+// 静默放行)。代价只是每轮多读几个 KB 级小文件,可忽略。
+func hasDeployDrift(files []renderedFile, targets deployTargets) bool {
+	for _, f := range files {
+		if f.Cert {
+			continue // 证书落在 om_acme 卷且体积较大,不由本校验负责。
+		}
+		t := targets.pick(f)
+		if t == nil {
+			continue
+		}
+		path, err := t.abs(f.Rel)
+		if err != nil {
+			return true
+		}
+		disk, err := os.ReadFile(path)
+		if err != nil || !bytes.Equal(disk, f.Data) {
+			return true
+		}
+	}
+	return false
 }
 
 // ensureAnubis 调用注入的进程期望态钩子;未注入(单测/无引擎环境)时为空操作。

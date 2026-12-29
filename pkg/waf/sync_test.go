@@ -1,13 +1,16 @@
 package waf
 
 import (
+	"bytes"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"om/pkg/db"
+	"om/pkg/util"
 )
 
 func sampleState() (db.WafNode, []db.WafSiteBinding, []db.Site, map[uint]db.Cert, map[uint]db.WafPolicy, map[uint][]db.WafRule) {
@@ -408,4 +411,125 @@ func TestSyncKeepsAnubisHookOnNoChange(t *testing.T) {
 		t.Fatalf("anubis error must surface in sync state: err=%v st=%+v", err, st)
 	}
 	SetAnubis(nil)
+}
+
+// TestSyncConvergesAfterImageLayerReset 钉死 I-28。本地引擎的 config_dir(/opt/om/nginx/lua)
+// 与 nginx conf 目录都烘在镜像层里(compose 只挂 om_data/om_acme/om_logs/om_sites),而
+// WafSyncState 记在 om_data 卷的 data.db —— 容器重建后磁盘回到出厂内容、指纹却仍然匹配。
+// 只看指纹会让 RebuildAll、cron 兜底、后台「立即下发」全部走早退分支:om_waf/ 被清空、
+// anubis.conf 退回 "server ... down;",后台却仍显示「下发正常」(现网实测:挑战入口 502,
+// 业务码 200,28 条规则文件一个不剩)。早退前必须按磁盘实际内容再判一次。
+func TestSyncConvergesAfterImageLayerReset(t *testing.T) {
+	dir := t.TempDir()
+	if err := db.InitDB("sqlite", filepath.Join(dir, "data.db")); err != nil {
+		t.Fatalf("init db: %v", err)
+	}
+	defer db.Close()
+
+	// 把两个落点重定向到临时目录,免得往真实(构建缓存里的)nginx 目录写产物。
+	oldNginx, oldAnubis := util.NginxDir, util.AnubisDir
+	sep := string(filepath.Separator)
+	defer func() { util.NginxDir, util.AnubisDir = oldNginx, oldAnubis }()
+	util.NginxDir = filepath.Join(dir, "nginx") + sep
+	util.AnubisDir = filepath.Join(dir, "anubis") + sep
+
+	node := db.WafNode{Name: "local", ConfigDir: filepath.Join(dir, "lua"), Enabled: true}
+	if err := node.Insert(); err != nil {
+		t.Fatalf("node: %v", err)
+	}
+	site := db.Site{Name: "s19", Domains: `["a.example.com"]`}
+	if err := site.Insert(); err != nil {
+		t.Fatalf("site: %v", err)
+	}
+	pol := db.WafPolicy{Name: "p", Enabled: true, CCWindow: 60, CCThreshold: 10,
+		ChallengeMode: "enforce"}
+	if err := pol.Insert(); err != nil {
+		t.Fatalf("policy: %v", err)
+	}
+	b := db.WafSiteBinding{SiteId: site.ID, NodeId: node.ID, PolicyId: pol.ID, Enabled: true}
+	if err := b.Insert(); err != nil {
+		t.Fatalf("binding: %v", err)
+	}
+	acfg := anubisEnabledCfg()
+	acfg.Binary = "/nonexistent/anubis"
+	if err := acfg.Save(); err != nil {
+		t.Fatalf("acfg: %v", err)
+	}
+
+	hooks := 0
+	SetAnubis(func() error { hooks++; return nil })
+	defer SetAnubis(nil)
+
+	if _, err := Sync(node); err != nil {
+		t.Fatalf("first sync: %v", err)
+	}
+
+	confPath := filepath.Join(util.NginxDir, "conf", "anubis.conf")
+	manifestPath := filepath.Join(node.ConfigDir, "om_waf", "manifest.json")
+	want, err := os.ReadFile(confPath)
+	if err != nil {
+		t.Fatalf("enabled anubis must render anubis.conf: %v", err)
+	}
+	if bytes.Contains(want, []byte("down")) {
+		t.Fatalf("enabled upstream must not be down:\n%s", want)
+	}
+	// 基线:磁盘与期望一致,第二次 sync 必须走早退(不重写文件)。
+	mtime0, err := os.Stat(confPath)
+	if err != nil {
+		t.Fatalf("stat: %v", err)
+	}
+	if _, err := Sync(node); err != nil {
+		t.Fatalf("second sync: %v", err)
+	}
+	mtime1, err := os.Stat(confPath)
+	if err != nil {
+		t.Fatalf("stat: %v", err)
+	}
+	if !mtime1.ModTime().Equal(mtime0.ModTime()) {
+		t.Fatalf("no-drift path must not rewrite files (avoid reload churn)")
+	}
+	if hooks != 2 {
+		t.Fatalf("early exit must still invoke the anubis hook, got %d", hooks)
+	}
+
+	// 模拟容器重建:conf 回到镜像里的出厂 down 版,规则目录整个消失(util.init 只建空目录)。
+	baked := []byte("upstream anubis_backend {\n    server 127.0.0.1:8923 down max_fails=0;\n    keepalive 32;\n}\n")
+	if err := os.WriteFile(confPath, baked, 0o644); err != nil {
+		t.Fatalf("bake conf: %v", err)
+	}
+	if err := os.RemoveAll(filepath.Join(node.ConfigDir, "om_waf")); err != nil {
+		t.Fatalf("wipe rules: %v", err)
+	}
+
+	// 数据库一个字节都没动 → 指纹与早退前完全相同,只有磁盘校验能把状态救回来。
+	st, err := Sync(node)
+	if err != nil || st == nil || st.Result != "ok" {
+		t.Fatalf("sync after image-layer reset must converge: err=%v st=%+v", err, st)
+	}
+	after, err := os.ReadFile(confPath)
+	if err != nil {
+		t.Fatalf("re-read conf: %v", err)
+	}
+	if !bytes.Equal(after, want) {
+		t.Fatalf("upstream must converge back to the rendered content:\n got: %s\nwant: %s", after, want)
+	}
+	if _, err := os.ReadFile(manifestPath); err != nil {
+		t.Fatalf("rule directory must be redeployed after the image layer reset it: %v", err)
+	}
+	fiAfter, err := os.Stat(confPath)
+	if err != nil {
+		t.Fatalf("stat: %v", err)
+	}
+
+	// 收敛完必须回到静默态:第三次 sync 不再重写,否则会每分钟往现网打一次 reload。
+	if _, err := Sync(node); err != nil {
+		t.Fatalf("third sync: %v", err)
+	}
+	mtime2, err := os.Stat(confPath)
+	if err != nil {
+		t.Fatalf("stat: %v", err)
+	}
+	if !mtime2.ModTime().Equal(fiAfter.ModTime()) {
+		t.Fatalf("converged state must go back to the early exit, not rewrite every tick")
+	}
 }

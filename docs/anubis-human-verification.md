@@ -627,6 +627,7 @@ func SetAnubis(fn func() error) { anubisFn = fn }
 - `Sync` 里 `acmeTarget` 旁增加 `anubisTarget := NewFileTarget(util.DataDir+"anubis", "")`，写文件循环按 `f.Anubis` 选 target。
 - reload 成功后调用 `anubisFn()`；其错误与 `reloadErr` 同等处理（`newState.Result="error"` + `Error` 落库）。
 - 指纹未变的早退分支（`state.Fingerprint == fp && state.Result == "ok"`）**也必须调 `anubisFn()`**——因为 `Ensure` 自身幂等，这样进程被外部 kill 后任意一次触发都能自愈。
+- **实测纠正（I-28，P0）**：上面这条补丁只盖住了**进程层**，没盖住**文件层**。`nginx/conf` 与 `nginx/lua/om_waf` 烘在**镜像层**（`deploy/Dockerfile` 的 `COPY nginx /opt/om/nginx`），而 `waf_sync_state` 存在 `om_data` 卷的 `data.db` 里、**跨重建存活** ⇒ 换新镜像后「指纹匹配 + `result=ok`」完全不代表磁盘上就是这套内容（实测：28 条规则 + `human-1.lua` 归零、`anubis.conf` 退回 `down` 版致入口 502，`enforce` 下因 fail-open 而**静默放行**）。已改为：早退前用 `hasDeployDrift(files, targets)` 逐文件把渲染结果与磁盘字节比对，有漂移就不早退、照常下发；落点收敛为 `deployTargets`/`nodeTargets`/`pick`，并由 `pkg/waf/sync_test.go` 锁死（篡改磁盘内容后必须收敛回渲染版）。**验收姿势**见 §12.3 用例 19b 与 runbook §5.8 的只读探针 `anubis-l2-drift.sh`。
 
 ### 7.3 `pkg/waf/events.go`
 
@@ -826,6 +827,12 @@ test/
 > 其中 L2 当时因镜像未上线全记 BLOCKED（非 PASS）。**该状态已解除**：干净镜像上线后 29 条
 > 用例已全部执行（含用例 19 的容器重启持久化与 27–29 的性能腿），实测值逐条回填在报告
 > §6.1 / §6.7 / §6.9 / §6.10，并被推翻的早期结论在 §6.10.1 显式作废。
+>
+> **第七轮又补了三节，且其中两条推翻本轮自己先前写下的结论**：§6.12（用例 29 持 pass 腿的真值 +
+> I-23 闭合 + 取证窗口规范）、§6.13（D 组工况与 I-21 上线后的新耦合）、§6.14（**P0 改进项 I-28**：
+> 同步器按指纹早退 ⇒ 容器重建后整节点 WAF 规则静默归零而面板仍显示 `result=ok`，以及由此推翻的
+> “用例 19 已跑过就算验过持久化”这一口径）。另 I-21（挑战入口按源 IP 限流回 429）已实施并端到端
+> 验收（`anubis-l2-rl429.sh` 八条断言全绿）。
 
 ### 12.1 环境矩阵
 
@@ -969,7 +976,7 @@ D:\java\Git\usr\bin\ssh.exe -o StrictHostKeyChecking=no root@123.57.29.141 "tr -
 |---|---|---|
 | 17 | **实时生效** | 记录 `pgrep -a openresty`/`pgrep -a anubis` → `PUT /anubis/page` 改 `title`+`css` → 轮询取页（100ms 间隔）→ **≤ `page_cache_ttl`+0.5s** 出现新内容，且两 PID 全程不变 |
 | 18 | **定制后仍可用** | 用例 7 在定制生效后**重跑一次仍 PASS**；响应头含 `Set-Cookie` 与 `Cache-Control: no-store`；DOM 含 `anubis_challenge` |
-| 19 | **持久化（容器）** | `docker compose down ; docker compose up -d`（保留 `om_data`）→ 定制页内容仍在（需先取得重启许可） |
+| 19 | **持久化（容器）—— 实测后拆成双腿** | **19a `restart`**：已实测 12 条 PASS（报告 §6.9）。**19b `recreate`**（实测后新增的必跑项）：换新镜像 `up -d --force-recreate` 后**先只读断言、不改任何配置** —— 规则文件递归计数、`anubis.conf` 的 `upstream` 行号（3=渲染版 / 9=镜像出厂版）、入口非 5xx，期望 `DRIFT_CLEAN`。原稿只有 restart 一条腿，而 `restart` **不重置可写层**，对镜像层漂移结构性失明 —— 正是这个缺口让 I-28 那条 P0 从绿灯里漏过去（根因与修法见 §7.2 的实测纠正） |
 | 20 | **持久化（误删还原）** | `rm -rf /opt/om/data/human/pages` → ≤60s（cron 一轮）磁盘自动还原为 DB 内容 |
 | 21 | 非法模板不白屏 | 存一个不可解析的 `custom` 模板 → 挑战页仍打开（原样输出），error.log 有 `[challenge_page] fallback`，无 500 |
 | 22 | `page_sync=disk` 语义 | 手改磁盘 HTML → 生效；后台保存 → **不覆盖**磁盘（断言文件 mtime 不变）；切回 `db` → 立即重盖 |
@@ -1167,6 +1174,15 @@ docs/
 > `test/scripts/anubis-l2-perf.py`（仅标准库）闭合并在靶机冒烟通过，真正的前置是**压测授权**；
 > 已在 §12.3 E 组就地纠正。
 >
+> ⑤ **持久化用例的姿势缺陷比用例本身更值得记录**（I-28）：`docker restart` 不重置可写层，因此
+> “容器重启后内容还在”对镜像层漂移**结构性失明**。凡是断言“下发内容能活过升级”的用例，都必须
+> 补一条 `recreate` 腿，且该腿**只读先行** —— 先改配置或先手动 sync 会让缺陷被收敛动作掩盖。
+>
+> ⑥ **新上一个“会消耗调用者配额”的防护特性，要同时改测试腿的工况分隔**（I-29）：I-21 的按 IP
+> 限流上线后同一晚，D 组因“用例 25 自己 200 连刷把挑战入口打进限流”而红了用例 21/22（两条 FAIL
+> 都是 `len=33` 的 429 body）。四条口径（专属源 IP / 断言前 `settle()` / 轮询遇 429 退避 / 边界写
+> 精确值 `first429 == RL_MAX+1`）已写进 runbook §6.2 与测试规范 §6 红线 16。
+>
 > 29 条 L2 用例的实测值与证据文件见 `test/anubis-test-report.md` §6.1 与 §6.7（用例 19 在 §6.9、
 > 性能用例 27–29 在 §6.10）；后者是在
 > 含修复的干净镜像（`sha256:10606db58a9c…` / commit `9ed7618`）上、**无任何容器内热修**跑出来的。
@@ -1212,9 +1228,9 @@ docs/
 | 定制手册 | `docs/anubis-challenge-page.md` | **已产出**（P2.5 完成时落盘，P4 回写 `main.mjs` / `#title` 实测纠正） |
 | 运维手册 | `docs/anubis-runbook.md` | **已产出**（P4：状态页字段、上线路径、回滚、错误码、keep-last-good、排障） |
 | 测试规范 | `test/anubis-test-spec.md` | **已落盘**（环境矩阵 / 门禁 G1 / L0–L1 清单 / 29 条 L2 用例 / 报告与改进计划格式） |
-| 测试脚本 | `test/scripts/anubis-*.{sh,py,lua}` + `test/fixtures/anubis-page.html` | **已全部落盘**（P4）：env-check / run-g1 / setup / verify / page-verify / teardown / rewrite-test.lua / config-audit.py + 基线 fixture；实测过程中还长出 `anubis-l2-*` 取证/回归套件（§5 只点名其中 19 项主力工装，**不是完整清单**：磁盘实测 57 个 `anubis-*` / 目录共 60 个文件，全量以 `ls test/scripts/` 为准） |
+| 测试脚本 | `test/scripts/anubis-*.{sh,py,lua}` + `test/fixtures/anubis-page.html` | **已全部落盘**（P4）：env-check / run-g1 / setup / verify / page-verify / teardown / rewrite-test.lua / config-audit.py + 基线 fixture；实测过程中还长出 `anubis-l2-*` 取证/回归套件（§5 只点名其中 23 项主力工装，**不是完整清单**：磁盘实测 61 个 `anubis-*` / 目录共 64 个文件，全量以 `ls test/scripts/` 为准） |
 | 本地结果 | `test/anubis-local-result.md` | **已产出**（L0 全绿 97 PASS/0 FAIL + G1b 原始输出 + 82/0 离线断言 + 偏差清单；§九 补上性能用例的本地视角与作废判据） |
-| **测试报告** | `test/anubis-test-report.md` | 已产出（固定结构见 §12.4）；**L2 已全部执行**：observe / enforce / D 组专项 / 用例 19 / 性能 27–29 均已回填实测值（§6.1、§6.7、§6.9、§6.10、§6.11），早先被推翻的冒烟值已在 §6.10.1 显式作废；用例 7b 的挑战页实拍图已补做归档（§6.7） |
-| **改进计划** | `test/anubis-improvement.md` | 已产出（分级规则见 §12.4）；P0/P1 本轮已关，P3 调参项**有意不在无数据时改默认值**；L2 又长出 I-19~I-25 与 T-6（含证据归档、测试工装、API 契约不一致三类流程缺陷，以及一条同族硬编码未收敛） |
-| 代码 | §十一 表内文件 | **P0→P4 全部落地**。证据口径见 runbook §十一：`GOOS=linux GOARCH=amd64` 下 `go vet ./...` 与 `go build ./...` 均 exit 0；单测**不是**在开发机跑的（工具链已退化成 `windows/386`，而 `modernc.org/sqlite` 不支持 386，原生 `go test` 根本编译不过），而是交叉编译成测试二进制拿到靶机实跑：**97 PASS / 0 FAIL / 0 BROKEN** |
+| **测试报告** | `test/anubis-test-report.md` | 已产出（固定结构见 §12.4）；**L2 已全部执行**：observe / enforce / D 组专项 / 用例 19 / 性能 27–29 均已回填实测值（§6.1、§6.7、§6.9、§6.10、§6.11），早先被推翻的冒烟值已在 §6.10.1 显式作废；用例 7b 的挑战页实拍图已补做归档（§6.7）。第七轮追加 §6.12–§6.14（性能真值 / 取证窗口 / **I-28 取证与修复全过程**），并在 §二 与 §五 就地标注了被推翻的旧口径 |
+| **改进计划** | `test/anubis-improvement.md` | 已产出（分级规则见 §12.4）；P0/P1 本轮已关，P3 调参项**有意不在无数据时改默认值**；L2 又长出 I-19~I-29 与 T-6（含证据归档、测试工装、API 契约不一致三类流程缺陷，一条“新特性让测试腿互相消耗配额”的 I-29，以及镜像层漂移的 **I-28 P0**） |
+| 代码 | §十一 表内文件 | **P0→P4 全部落地**。证据口径见 runbook §十一：`GOOS=linux GOARCH=amd64` 下 `go vet ./...` 与 `go build ./...` 均 exit 0；单测**不是**在开发机跑的（工具链已退化成 `windows/386`，而 `modernc.org/sqlite` 不支持 386，原生 `go test` 根本编译不过），而是交叉编译成测试二进制拿到靶机实跑：**97 PASS / 0 FAIL / 0 BROKEN**（第七轮补上 I-28 的漂移单测后为 **98 PASS / 0 FAIL**；计数含子测试，顶层函数数是 82 —— 引用时必须给口径） |
 | 面向用户 | `README_CN.md`、`README.md`（**两者入库**）；`PUBLISH.md`（**不入库**：`.gitignore` L16 `/PUBLISH.md`） | **已产出**（P4，§9.3 两节：人机验证 + 定制挑战页；`README.md` 同步英文镜像）。发布相关流程内容只在实施者工作树，克隆者看不到，别把它当仓库内文档引用 |

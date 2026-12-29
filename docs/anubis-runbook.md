@@ -181,6 +181,63 @@ docker exec openresty-waf sh -c 'grep -c "site-<id>" /opt/om/data/human/pages/in
 - `<ConfigDir>/om_waf/index.txt` 里有没有 `om_waf/rules/human-<site>.lua`;
 - 事件归因看 `rule` 字段,不看状态码:`grep '"rule":"om_waf/rules/human-' waf_events.log | tail`。
 
+### 5.8 容器重建后规则/人机验证静默归零,而面板仍显示 `result=ok`
+
+这是 L2 实测撞到的 **P0(改进计划 I-28)**,症状专一:**升级后什么都没改,但防护没了**。
+典型表现是业务照旧 200、挑战入口 502(`error.log` 里刷 `no live upstreams while connecting to
+upstream … subrequest: "/__anubis_page"`),而在 `enforce` 下更阴 —— 是**静默放行**而不是 502,
+因为 `anubis.lua` 对 `check` 子请求是 fail-open 设计。
+
+三条只读判据(任一命中就是它,全不命中则往 §5.1/§5.2 走):
+
+```sh
+# 1) baked 版与渲染版的行号差:8 行注释 vs 2 行注释
+#    第 9 行 = 镜像出厂内容(从未被写);第 3 行 = 同步器写过
+docker exec openresty-waf sh -c "grep -n 'upstream anubis_backend {' /opt/om/nginx/conf/anubis.conf"
+# 2) mtime 必晚于容器启动:COPY 保留构建上下文 mtime,早于启动就是“本次启动从未写过”
+docker exec openresty-waf sh -c 'date -r /opt/om/nginx/conf/anubis.conf +%s'
+docker inspect -f '{{.State.StartedAt}}' openresty-waf
+# 3) 规则目录递归计数(顶目录只有 index.txt/manifest.json/rules 三项,真规则在 rules/ 里)
+docker exec openresty-waf sh -c "find /opt/om/nginx/lua/om_waf -name '*.lua' | wc -l"
+```
+
+注意两个取证坑:容器是 BusyBox,`ls` **不认** `--time-style=full-iso`;而 `grep -c X || echo NA`
+在计数为 0 时会返 `"0\nNA"`(`grep -c` 已经打印了 `0` 但退出码非 0),归一化要放在调用方。
+
+上面三条已经固化成一件只读工装(不碰配置、不碰容器写入,唯一的本地写是一个 `mktemp` 响应体且跑完
+就删),升级后先跑它再考虑要不要动任何东西:
+
+```sh
+sh /tmp/anubis-l2-drift.sh [container] [ip] [domain]   # 默认 openresty-waf 127.0.0.1 waf.boyu.site
+# 干净现场的实际输出(test/artifacts/l2_drift_clean.txt,修复前的漂移现场对比见 §6.14):
+#   PASS  1 om_waf rule files present  (count=30)
+#   INFO  2 human-<site>.lua deployed  (count=1)
+#   PASS  3 anubis.conf carries the rendered upstream  (upstream on line 3; down=0)
+#   PASS  4 anubis.conf was written by this boot  (mtime-start=2361s)
+#   PASS  5 business path answers  (code=200)
+#   PASS  6 challenge entry answers  (code=401 bytes=7046)
+#   drift assertions: PASS=5 FAIL=0  →  DRIFT_CLEAN
+```
+
+根因一句话:`node.ConfigDir=/opt/om/nginx/lua` 与 `/opt/om/nginx/conf` 都烘在**镜像层**
+(`deploy/Dockerfile` 的 `COPY nginx /opt/om/nginx`,而 compose 只挂 data/acme/logs/sites 四个 bind),
+但 `waf_sync_state` 存在 `om_data` 卷的 `data.db` 里 ⇒ 跨重建存活。修复前同步器只按指纹早退,
+把“指纹匹配”当成了“已部署”;现在 `pkg/waf/sync.go` 的 `hasDeployDrift` 会逐个把渲染内容与磁盘
+字节比对,所以**升级后不做任何动作也会自动收敛**(cron 兜底一个周期内)。
+
+如果跑的是不含该修复的旧镜像,用应急口子把现场收敛回来(它靠“让指纹变一次再变回来”绕开早退,
+跑完 DB 里的值与进入时逐字段一致,不是“改配置”):
+
+```sh
+python3 /tmp/anubis-l2-forcesync.py     # 期望 PASS=10 FAIL=0 / FORCE_SYNC_DONE
+```
+
+它跑完要用 `anubis-l2-drift.sh` 再测一次以确认现场真的收敛了(而不是“脚本自己说好了”)。
+
+上线前自检至少查三处:重建后(不是 `restart`,它不重置可写层)`om_waf` 递归 `*.lua` 不为 0、
+`anubis.conf` 的 `upstream` 在第 3 行且无 `down`、挑战入口非 5xx —— 这三处就是 `anubis-l2-drift.sh`
+的判据 1/3/6,直接跑它而不是手抄命令。
+
 ---
 
 ## 六、性能与容量
@@ -286,6 +343,14 @@ cc_threshold=60 cc_block_time=300`）意味着 **60 次/60 秒即触发，封 30
   （真实请求的状态码）—— 全对才写“已复位”；只看 API 返 `"OK"` 证明不了 nginx 已重载；
   ④ 声称“已清理”时必须**打印完整文件名清单**而不是只报条数（同族误判见 §6.10.6）。
 
+- **新上一个会“消耗调用者配额”的防护特性时,要同时改现有测试腿的工况分隔**（I-29）。
+  I-21 上线后同一晚,D 组就因为“用例 25 自己 200 连刷把挑战入口打进限流”而红了用例 21/22
+  （两条 FAIL 都是 `len=33` 的 429 body）。口径：① **每个连刷腿分配专属源 IP**（D 组用
+  `BURST_IFACE=127.0.0.86`，rl429 用 `127.0.0.181`）；② 任何依赖挑战页 body 的断言前先
+  `settle()`（等窗口过去、单发探到非 429）；③ 轮询类断言遇 429 要**退避而不是硬刷**
+  （被 429 挡下的那一发不计配额，但窗口只能等）；④ 边界断言要写精确值（`first429 == RL_MAX+1`）
+  而不是“前面都没事”，后者会把自己的 off-by-one 报成产品误伤。
+
 `/opt/om/data/human/pages/` 下的 HTML 只有几 KB,Lua 侧按 1s TTL 读盘的开销可忽略 —— 不要把「实时生效」理解成需要额外容量。
 这个判断已由实测坐实（对应改进计划 T-3，结论：**不调该默认值**）：`page_cache` 的键是**页模板文件名**，
 缓的是磁盘读出的 HTML，**不是响应缓存** —— 每个请求仍要打进 Anubis 取新 nonce，所以上表的 QPS 没被
@@ -321,6 +386,15 @@ python3 test/scripts/anubis-setup.py --mode observe
 bash test/scripts/anubis-verify.sh
 python3 test/scripts/anubis-page-verify.py --site-id 0
 python3 test/scripts/anubis-teardown.py --hard
+
+# I-21 限流端到端验收(会把 127.0.0.181 打满阈值,跑完复用同一个源 IP 前先等 12s)
+bash test/scripts/anubis-l2-rl429.sh
+
+# 镜像层漂移应急收敛 / 取证（§5.8；不改 DB 终态）
+python3 test/scripts/anubis-l2-forcesync.py
+
+# 升级/重建后的第一道只读检查（§5.8；期望 DRIFT_CLEAN，退出码 0=无漂移 1=有漂移 2=容器不存在）
+sh test/scripts/anubis-l2-drift.sh
 
 # 离线改写断言(不依赖 Anubis 进程,升 Anubis 版本后必跑)
 docker exec -i openresty-waf /usr/local/openresty/luajit/bin/luajit - \
