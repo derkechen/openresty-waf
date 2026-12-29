@@ -936,10 +936,10 @@ D:\java\Git\usr\bin\ssh.exe -o StrictHostKeyChecking=no root@123.57.29.141 "tr -
 
 | # | 用例 | 期望与证据 |
 |---|---|---|
-| 1 | 升级零影响（`enabled=false`） | 跑现有 `verify.sh` 全量用例，结果与升级前**逐条一致**；`ss -lntp \| grep 8923` 无输出 |
-| 2 | 全局开但无站点启用 | 进程在、`ss` 有监听；curl 业务站 200 不挑 |
+| 1 | 升级零影响（`enabled=false`） | 跑现有 `verify.sh` 全量用例，结果与升级前**逐条一致**；容器内 `curl -m 3 http://127.0.0.1:9091/metrics` 返 `000` 且 `pgrep -f 'anubis --targe[t]='` 无输出。**不能用 `ss` 写这条判据** —— 容器是 BusyBox，里面没有 `ss` 也没有 `netstat`，`ss … \| grep -c 8923` 只会恒返 0（off 与非 off 都“通过”，是个死探针；见 runbook §九 C-8） |
+| 2 | 全局开但无站点启用 | 进程在、`:9091/metrics` 返 **200**（subrequest 模式下 `:8923` 根路径返 500 才是正常）；curl 业务站 200 不挑 |
 | 3 | 下发幂等 | 连续两次保存同一配置 → `pgrep -a anubis` PID 不变 |
-| 4 | fail-open | `docker exec openresty-waf kill $(pgrep -f 'anubis --target')` 后业务站 **200**（不得 500）；≤70s 自动拉起 |
+| 4 | fail-open | `docker exec openresty-waf sh -c 'pkill -f "anubis --targe[t]="'`（用字符类：否则 `pkill` 会连同包裹它的 `sh -c` 一起杀掉，后半句输出静默丢失 —— 本轮实测到）后业务站 **200**（不得 500）；≤70s 自动拉起 |
 | 5 | 非法策略回滚 | 临时手写坏 `policy.yaml` 并触发 Ensure → 进程靠 `.lastgood` 拉起，`WafSyncState.Error` 有记录 |
 
 *B. 挑战链路*
@@ -1031,6 +1031,11 @@ D:\java\Git\usr\bin\ssh.exe -o StrictHostKeyChecking=no root@123.57.29.141 "tr -
 - **I-22**：Anubis 的 pass JWT 同时绑 `User-Agent` 与 `X-Real-IP`（实测：UA 不动、只换源 IP 仍 307）
   ⇒ 移动网络切网、CGNAT 出口漂移、IPv6 临时地址重写都会让用户反复重解。用例 29 的 passing 腿
   也因此在本轮工具下**结构性不可测**（I-23），需压测端自带 PoW 求解器。
+
+**另有一条 API 契约不一致**（取证工装亲手踩到）：**I-24** —— 项目“写接口成功返 JSON 字符串
+`"OK"`”的约定在 anubis 端点上不统一：`pkg/web/anubis.go` 里只有 `setAnubisConfig`（L229）守它，
+`restartAnubis`/`resetAnubisKey`/`setChallengePage`/`delChallengePage` 都返对象。前端因为
+`api.js` 本来就是形状无关的不受影响，但外部脚本会按单一形状断言而把**成功**读成失败。
 
 **本轮没改的调参项**：`default_difficulty=4`（缺浏览器 wall time）、`page_cache_ttl=1s`（已证读盘
 不是热点，无需调）、`proxy_read_timeout=2s`（只有 307 腿 P95=827ms 作参照，passing 态待补）。
@@ -1127,7 +1132,7 @@ docs/
 > 实施回写：本文件不是上游计划文件的只读副本——**以仓库内本文件为准**。已回写的实测结论包括
 > §6.6（`main.mjs` 与 `title` 语义、缺占位符前置校验）、§6.6 gzip 段（G1b 定案与 `ffi.load("z")` 事实）、
 > §9.1（release 资产名与目录结构、最终采用 b)+c) 而非 a)+c)）、§12.0（脚本已全部落盘）、
-> §12.2（G1 = BLOCKED 与 G1b 三项输出、离线断言 68/0）。
+> §12.2（当时的 G1b 三项输出与离线断言 68/0；该节原先下的「G1 = BLOCKED」结论已由下方 L2 段解除）。
 >
 > L2 现网复验后又补三条，它们都是**方案原稿推错、只能从真机逼出来**的：
 > ① gzip 主方案被推翻，真正在解压的是 Lua FFI zlib（§6.6 已就地纠正）；
@@ -1187,7 +1192,7 @@ docs/
 | 测试规范 | `test/anubis-test-spec.md` | **已落盘**（环境矩阵 / 门禁 G1 / L0–L1 清单 / 29 条 L2 用例 / 报告与改进计划格式） |
 | 测试脚本 | `test/scripts/anubis-*.{sh,py,lua}` + `test/fixtures/anubis-page.html` | **已全部落盘**（P4）：env-check / run-g1 / setup / verify / page-verify / teardown / rewrite-test.lua / config-audit.py + 基线 fixture；实测过程中还长出 `anubis-l2-*` 取证/回归套件（清单见 `test/anubis-test-spec.md` §5） |
 | 本地结果 | `test/anubis-local-result.md` | **已产出**（L0 全绿 97 PASS/0 FAIL + G1b 原始输出 + 68/0 离线断言 + 偏差清单；§九 补上性能用例的本地视角与作废判据） |
-| **测试报告** | `test/anubis-test-report.md` | 已产出（固定结构见 §12.4）；**L2 已全部执行**：observe / enforce / D 组专项 / 用例 19 / 性能 27–29 均已回填实测值（§6.1、§6.7、§6.9、§6.10），早先被推翻的冒烟值已在 §6.10.1 显式作废 |
-| **改进计划** | `test/anubis-improvement.md` | 已产出（分级规则见 §12.4）；P0/P1 本轮已关，P3 调参项**有意不在无数据时改默认值**；L2 又长出 I-19~I-23 与 T-6（含一条证据未归档的流程缺陷） |
+| **测试报告** | `test/anubis-test-report.md` | 已产出（固定结构见 §12.4）；**L2 已全部执行**：observe / enforce / D 组专项 / 用例 19 / 性能 27–29 均已回填实测值（§6.1、§6.7、§6.9、§6.10），早先被推翻的冒烟值已在 §6.10.1 显式作废；用例 7b 的挑战页实拍图已补做归档（§6.7） |
+| **改进计划** | `test/anubis-improvement.md` | 已产出（分级规则见 §12.4）；P0/P1 本轮已关，P3 调参项**有意不在无数据时改默认值**；L2 又长出 I-19~I-24 与 T-6（含证据归档、测试工装与 API 契约不一致三类流程缺陷） |
 | 代码 | §十一 表内文件 | **P0→P4 全部落地**（本地 `go vet` / `go build` / `go test ./pkg/...` 全绿，97 PASS / 0 FAIL） |
 | 面向用户 | `README_CN.md`、`PUBLISH.md` | **已产出**（P4，§9.3 两节：人机验证 + 定制挑战页；`README.md` 同步英文镜像） |

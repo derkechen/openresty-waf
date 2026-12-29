@@ -5,6 +5,10 @@
 
 本手册只回答三件事:**怎么上线**、**怎么回滚**、**出问题时按什么顺序查**。原理一律不重复,需要时给章节链接。
 
+> 克隆本仓库的读者注意:文中出现的 `test/…` 脚本与产物路径**不在仓库里** —— `test/` 含真实
+> IP 与默认口令,按测试规范红线 7 整目录不入库。这里把它们当“可复现的手法和判据”来读,
+> 需要自己重建工装时参考各小节里的命令本身。
+
 ---
 
 ## 一、上线路径(四步,每步都能单独停住)
@@ -232,9 +236,14 @@ cc_threshold=60 cc_block_time=300`）意味着 **60 次/60 秒即触发，封 30
 - **远端命令里不要写 shell 控制流，也不要写中文**。从 PowerShell 过 ssh 时，内联 `for` / `set --` / `if`
   会把远端 bash 打成 `unexpected EOF`，嵌套转义双引号与中文字符会报“No such file or directory”
   或“字符串缺少终止符”。做法：落成一个 `.sh` 文件 → scp → `tr -d '\r'` → 跑，远端只发 ASCII。
-- **不要用 `pgrep -f` 做“跑完了没”的循环判定**：它会匹配到承载它自己的那条 `bash -c` 命令行，
-  于是永不退出。要盯进度就读日志内容，或用 `ps -eo pid,etime,args | grep 'prun[.]py'`
-  这种字符类写法避免自匹配。
+- **`pgrep -f` / `pkill -f` 会匹配到承载它自己的那条命令行**，两边都会，但成因不同（本轮实测）：
+  宿主机是 procps-ng 4.0.4，`sh -c "pgrep -af zzselfmatchq"` 直接打印出它自己的 PID（`3250176 sh -c pgrep -af …`）；
+  容器里是 BusyBox v1.38.0，`sh -c 'echo self=$$; pgrep -f zzmarkerA'` 同样回 `self=908` → `908`，而
+  `pkill -f zzmarkerC` 会**把自己的 shell 杀掉**，后面的 `echo pk=$?` 连输出都消失。单命令形式看着不自匹配
+  （`pgrep -f 'anubis --target'` 只回 317），那是 busybox ash 对简单命令做了 exec 优化，不是可靠语义。
+  **结论：目标串一律写字符类**（`anubis --targe[t]=`、`[n]ginx: master`）。同理不要拿 `pgrep -f` 做
+  “跑完了没”的循环判定（会命中自己的 `bash -c` 而永不退出）—— 盯进度就改读日志内容，或用
+  `ps -eo pid,etime,args | grep 'prun[.]py'`。
 
 `/opt/om/data/human/pages/` 下的 HTML 只有几 KB,Lua 侧按 1s TTL 读盘的开销可忽略 —— 不要把「实时生效」理解成需要额外容量。
 这个判断已由实测坐实（对应改进计划 T-3，结论：**不调该默认值**）：`page_cache` 的键是**页模板文件名**，
@@ -246,7 +255,7 @@ cc_threshold=60 cc_block_time=300`）意味着 **60 次/60 秒即触发，封 30
 ## 七、命令速查
 
 ```bash
-# 只看,不改:配置 + 状态 + 产物 + 进程 + 监听 + 规则清单
+# 只看,不改:配置 + 状态 + 产物 + 进程 + 判活 + 规则清单
 curl -s -H "Authorization: Bearer $T" http://127.0.0.1:34567/api/v1/admin/anubis/status | python3 -m json.tool
 docker exec openresty-waf sh -c 'ls -l /opt/om/data/anubis /opt/om/data/human/pages'
 # 用字符类写法避免匹配到承载它的 `sh -c` 自身（见 §6.2 最后一条）：
@@ -347,6 +356,26 @@ body{flex-direction:column}
 根治方案（仅当 `body_top`/`body_foot` 非空时由渲染层自动追加该规则）记在
 `test/anubis-improvement.md` 的 I-18；鉴于改版式属于产品决策，本轮先不擅自动官方观感。
 
+实拍证据：一张挑战页截屏里橙色标记与吉祥物卡片左右并排，而 `#title` 的自定义色
+`rgb(76, 194, 255)` 同时生效 —— 证明是轴方向问题，不是注入失败（本轮产物存在
+不入库的 `test/artifacts/` 下，自己复现见 §9.2）。
+
+### 9.2 要给人机验证页留截图证据，会撞上三个坑
+
+运维交接或写工单时经常需要一张挑战页实拍。本轮实测到三个会让取证失手的坑：
+
+1. **PoW 解得太快，等你截屏时页面已经走了。** 难度 4 在本机 1 秒内就解完并跳到 `redir`
+   目标；`20x CPU + Slow 3G` 双节流也拦不住。自动化工具的导航调用通常等整条重定向链
+   跑完才返回，于是截图永远落在落地页。可靠做法：用 `page.route()` 把同源 `<script>` 的
+   响应体替成空注释，页面停在 `加载中…` 的静态骨架上再取屏。这是取证工装，不改变
+   任何被测行为（参考 `test/scripts/anubis-l2-case07b.py` 的用途说明）。
+2. **pass cookie 是 HttpOnly，页内脚本清不掉。** `document.cookie = '...; max-age=0'` 执行完
+   再看 `document.cookie` 仍是原值（实测），于是“清 cookie 复现首访”会变成“直接拿到落地页”。
+   必须用**隔离上下文**（全新 cookie jar），而不是清 cookie。
+3. **截图文件名与内容对不上。** 本轮就发现过两张名字不同的 PNG **md5 完全相同**，而内容
+   是解题后的落地页 —— 所以下结论前要先算哈希而不是只看文件名。归档时顺手把
+   `document.title`、注入标记、`getComputedStyle` 结果一并打印，能让图与文本互相印证。
+
 ---
 
 ## 十、上线前必查：管理面板暴露面（与 Anubis 无关，但 L2 实测撞上了）
@@ -426,3 +455,41 @@ ssh -L 34567:127.0.0.1:34567 root@<host>     # 然后本地浏览器打开 http:
 `test/scripts/` 下的 `anubis-*.py` / `anubis-*.sh` 全部写的是 `http://127.0.0.1:34567`，**在宿主机上从
 回环发出**，所以 10.3 的收敛不会弄坏任何用例。但反过来：它们能跑**并不证明**只听回环。
 写“仅监听回环”这类断言前，请先看 `ss -lntp`。
+
+---
+
+## 十一、单测要在目标交付平台跑，不能只在开发机跑
+
+本项目交付的是 linux 镜像，而 `modernc.org/sqlite`（`glebarez/sqlite` 的底层）**不支持
+`GOARCH=386`**。本轮收尾时开发机上的 Go 工具链从 amd64 退化成 `windows/386`，原生
+`go test ./pkg/...` 直接报一堆 `undefined: sqlite3_index_constraint` —— 这是环境问题，
+不是代码问题，但也意味着**开发机那轮的绿不可靠**（工具链随时会变）。
+
+零额外依赖的做法：交叉编译测试二进制，拿到目标机上跑。
+
+```powershell
+# 1) 开发机：逐包交叉编译（go test -c 不支持 ./... 多包，要手写循环）
+$env:GOOS='linux'; $env:GOARCH='amd64'
+New-Item -ItemType Directory -Force -Path build\t | Out-Null
+foreach ($x in (Get-ChildItem -Recurse -Filter *_test.go pkg | ForEach-Object {
+                 $_.DirectoryName.Replace((Get-Location).Path + '\','').Replace('\','/') } | Sort-Object -Unique)) {
+  go test -c -o "build\t\$((Split-Path $x -Leaf)).test" "./$x"
+}
+Remove-Item Env:GOOS,Env:GOARCH
+```
+
+```bash
+# 2) 目标机：跑之前必须 chmod +x —— scp 不保留可位，六个包会全部 Permission denied
+chmod +x /tmp/gotest/*.test
+for t in /tmp/gotest/*.test; do "$t" -test.count=1 | tail -1; done
+```
+
+两个必须写进汇总脚本的约束（本轮亲手踩过）：
+
+- **`exit != 0` 或 `--- PASS` 行数为 0 时，不得打绿色汇总**。“零 FAIL”不等于“真的跑过”；
+  首跑就是因为漏了 `chmod`，六个包全挂却报出 `GOTEST_ALL_GREEN`。
+- **单测不得依赖宿主端口**。`pkg/web` 的态势页单测原本会去拉 `http://127.0.0.1/om_stats`
+  （80 端口），在跑着现网服务的机器上会读到真实流量并多出几十个分钟桶而失败；
+  已把地址抽成包级变量 `omStatsURL` 并在 `setupPosture` 里指向 `127.0.0.1:1`。
+  写涉及外部拉取的单测时，先把入口做成可注入，再断言。
+
