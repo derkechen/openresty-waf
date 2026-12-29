@@ -1161,6 +1161,29 @@ D:\java\Git\usr\bin\ssh.exe -o StrictHostKeyChecking=no root@123.57.29.141 "tr -
 11. **挑战入口不过 WAF 规则，但自带专属限流**（L2 实测发现，对应改进计划 I-21，本轮已实施）：`/.om-challenge/` 为了防止“挑战页自己再触发一次人机验证”的死循环，刻意不 include `waf_access.conf`；代价是抗 CC、IP 黑名单、地域、URL 特征规则**全部不覆盖这个入口**（实测：同一源 IP 对其发 14448 次/60.2s，`cc-1.lua` 事件 0 条）。作为补偿，入口现在自带**按源 IP 30 次/10 秒**的独立计数（`lua_shared_dict challenge_rl`），超限回 **429 + `Retry-After`**，窗口过后自动恢复（不是封禁）。阈值目前是靠量级选定的（正常用户一次进站只拉 1~2 张页，而未限流时单 IP 能到 240 次/秒）—— **调紧前先看 `rule=challenge-rl` 的真实命中分布**，否则会变成“攻击者刷挑战页 → 真实用户拿不到挑战页”的拒绝服务。边缘限速（云安全组）仍可叠加作为纵深。
 12. **pass 凭据只绑源 IP**（对应 I-22，绑 UA 那一半已被实测推翻）：Anubis 的 pass JWT 带 `restrictions`，而 `cmd/anubis/main.go:92` 的 `--jwt-restriction-header` 默认就是 `X-Real-IP`（本项目未覆盖），`lib/anubis.go:767` 写入的是 `sha256(源 IP)`；挑战 JSON 的 `metadata` 里虽然也有 `User-Agent`，但它只用于 Referer 归因（`lib/anubis.go:784`）。单变量矩阵实测：同 IP + 换 UA = `200`，换 IP + 同 UA = `307`。因此受影响的面仍然真实：手机在 4G/WiFi 切换、运营商 CGNAT 出口漂移、IPv6 临时地址重写都会让用户重新解题；自动化与压测也不能复用浏览器解出的 Cookie（而且因为 `--cookie-dynamic-domain=true`，连 `curl --cookie-jar` 都拿不住）。这是上游的安全语义（阻止凭据被盗用），**默认不关**；移动端流量重的站点建议 `observe` 而不是无条件 `enforce`。
 
+### 14.13 逐条 UI 落点（本节标题写的是“需写进 UI 说明”，这张表就是它的验收清单）
+
+第八轮审计发现：本节前十条里第 **1、9、10** 条（以及实测后补的第 **11、12** 条）当时**只在文档里，界面上一字未提**；
+第 4 条只覆盖了一半（SEO 预置在 `Settings.vue` 里有，“首次访问多一次往返”没有）。而本节标题里的括号本身就是需求。
+补完后逐条对应如下（改动均在 `frontend/web/src/views/`，已 `vite build` 进 `frontend/dist`，并用浏览器逐屏取证）：
+
+| 条目 | UI 位置 | 取证 |
+|---|---|---|
+| 1 远端引擎节点 | `waf/Nodes.vue` → 「热加载命令」InfoTip（填了命令=远端引擎，收不到 `human-*.lua`，否则静默全量放行）；`waf/Policies.vue` 人机验证尾句“仅对本地引擎节点生效” | 截图 `test/artifacts/screenshot_step2_reload_cmd.png` |
+| 2 非浏览器客户端 | `waf/Policies.vue` → 强制模式前提 ② | 既有 |
+| 3 HTTPS 前提 | `waf/Policies.vue` 前提 ① + `Settings.vue` 「HTTPS 前提」 | 既有 |
+| 4 首次访问多一次往返 / SEO | `waf/Policies.vue`「体验代价」行；SEO 在 `Settings.vue` 「策略预置」InfoTip | 截图 `screenshot_step5_human_verify.png` |
+| 5 `policy_preset=default` 越域 | `Settings.vue` → `hintPreset`「官方规则不按 host 限定」 | 既有 |
+| 6 改规则重新挑战 | `waf/Policies.vue` → 挑战算法 InfoTip | 既有 |
+| 7 不做的事 | `Settings.vue` → metrics 监听地址 InfoTip（“v1 不会把它接入任何仪表盘”） | 既有 |
+| 8 定制页与引擎版本耦合 | `waf/ChallengePage.vue` → `hintMode` 追加“升版的最坏情况是静默降级” | 截图 `screenshot_step4_custom_mode.png` |
+| 9 不定制 DENY/错误页 | `waf/ChallengePage.vue` → 新增 `hintScope`「只管挑战页,不管拒绝页」 | 截图 `screenshot_step3_capability_boundary.png` |
+| 10 实时生效精度边界 | `waf/ChallengePage.vue` → `hintScope`（TTL 上界 / 仅覆盖已启用站点 / assets 无上传口） | 同上 |
+| 11 挑战入口不过 WAF 但自带限流 | `Settings.vue` → `anubisHint`「挑战入口是个例外」 | 本轮补 |
+| 12 pass 只绑源 IP | `waf/Policies.vue` → 人机验证 InfoTip「pass 凭据只绑源 IP」 | 本轮补 |
+
+注意第 10 条里的“默认 1 秒、可设 0-60”与 `pkg/db/anubis.go` 的 `PageCacheTtl` 默认值、`pkg/web/anubis.go` 的取值校验同源；`anubis-page-verify.py` 用例 17 实测 `first_seen_after_save=22ms`，所以 UI 写“≤ TTL”而不是“零延迟”是有现场数据的。
+
 ---
 
 ## 十五、文档落盘与交付清单

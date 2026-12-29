@@ -32,7 +32,7 @@
         </div>
 
         <section class="sec">
-          <div class="sec-t">基本</div>
+          <div class="sec-t">基本 <InfoTip :html="hintScope" label="能力边界" /></div>
           <div class="form-grid">
             <div class="field">
               <!-- 全局页也暴露启用开关:方案原稿建议在选中全局时隐藏它,但隐藏后
@@ -206,7 +206,15 @@ export default {
       return hit ? hit.label : '未知页面'
     },
     hintMode() {
-      return '<b>native</b>:只在官方页上<b>插入</b>内容,绝不删除任何原有节点 —— 挑战数据(templ.JSONScript)必须留在 <code>&lt;head&gt;</code> 里,PoW 才解得开。安全、引擎升级不易坏,推荐。<br><b>custom</b>:整页由你的模板接管,自由度最高,但依赖「挑战数据内联在 head」这一实现细节,引擎升版后需要重测。'
+      return '<b>native</b>:只在官方页上<b>插入</b>内容,绝不删除任何原有节点 —— 挑战数据(templ.JSONScript)必须留在 <code>&lt;head&gt;</code> 里,PoW 才解得开。安全、引擎升级不易坏,推荐。<br><b>custom</b>:整页由你的模板接管,自由度最高,但依赖「挑战数据内联在 head」这一实现细节,引擎升版后需要重测。<br><b>升版的最坏情况是静默降级</b>:解析不到挑战数据时原样输出引擎官方页,页面照样能解题、不会白屏,但<b>你的定制样式会丢失</b>,只在 error.log 留一条 WARN。所以升级 Anubis 后必须回到本页实测一次,不能只看服务是否活着。'
+    },
+    hintScope() {
+      return (
+        '<b>只管挑战页,不管拒绝页</b>:这里定制的是「让你算一道题」那一页。真正被 DENY 的场景走项目既有的拦截页/错误页体系,不归本页;引擎自带的 <code>/~error</code> 一类页面在 subrequest 模式下不在链路上,没有模板可改。<br>' +
+        '<b>“实时”的上界是缓存 TTL</b>(系统设置里 <code>page_cache_ttl</code>,默认 1 秒,可设 0-60;0 = 每请求读盘,仅供排障)。所以保存后是「≤ TTL 全面生效」而不是零延迟。<br>' +
+        '<b>只覆盖已部署且启用了人机验证的站点</b>:远端引擎节点收不到挑战规则,它的挑战页自然也不会同步到这里(见「防护引擎 → 热加载命令」)。<br>' +
+        '<b>没有资源上传口</b>:图片字体请放到 <code>assets</code> 目录(挂卷或 <code>docker cp</code>),放上去即可用 <code>/.om-challenge/assets/...</code> 引用,不经过数据库。'
+      )
     },
     hintNative() {
       return '这里的字段全部是<b>追加</b>:head 注入排在官方 <code>&lt;/head&gt;</code> 之前,正文上方排在 <code>&lt;body&gt;</code> 开标签之后,正文底部排在 <code>&lt;/body&gt;</code> 之前,CSS 单独成块且位于官方内联样式<b>之后</>(因此同优先级选择器能覆盖它)。'
