@@ -52,6 +52,10 @@ func Sync(node db.WafNode) (*db.WafSyncState, error) {
 	if err != nil {
 		return nil, err
 	}
+	links, err := (&db.WafPolicyRule{}).GetAll()
+	if err != nil {
+		return nil, err
+	}
 
 	certs := make(map[uint]db.Cert)
 	for _, c := range certList {
@@ -61,9 +65,21 @@ func Sync(node db.WafNode) (*db.WafSyncState, error) {
 	for _, p := range policyList {
 		policies[p.ID] = p
 	}
-	rulesByPolicy := make(map[uint][]db.WafRule)
+	ruleByID := make(map[uint]db.WafRule)
 	for _, r := range ruleList {
-		rulesByPolicy[r.PolicyId] = append(rulesByPolicy[r.PolicyId], r)
+		ruleByID[r.ID] = r
+	}
+	// 从「策略引用」关联构造各策略的有效规则:关联启用 且 规则库级启用 才纳入下发。
+	rulesByPolicy := make(map[uint][]db.WafRule)
+	for _, l := range links {
+		if !l.Enabled {
+			continue
+		}
+		r, ok := ruleByID[l.RuleId]
+		if !ok || !r.Enabled {
+			continue
+		}
+		rulesByPolicy[l.PolicyId] = append(rulesByPolicy[l.PolicyId], r)
 	}
 	sites := make(map[db.Site]struct{})
 	for _, s := range siteList {

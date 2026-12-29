@@ -17,14 +17,12 @@ func externalRulesDir() string {
 	return os.Getenv("OM_RULES_DIR")
 }
 
-// seedDefaultPolicyAndRules 首启动时确保存在一条 "默认策略",并把规则库(pkg/rules)
-// 里的全部规则播种到该策略下(默认关闭,让用户按站点自行开关)。
+// seedDefaultPolicyAndRules 首启动/升级时确保:
+//   - 规则库(pkg/rules)里的全部规则作为「全局规则库」可复用资产存在于 waf_rule;
+//   - 存在一条「默认策略」,并引用库里的全部规则(默认关闭,不误伤新流量)。
 //
-// 规则不再硬编码在 Go 源码中,而是外置于 pkg/rules/library/*.json(go:embed 内嵌)
-// 并可选叠加 OM_RULES_DIR 指向的外部目录。播种按 Name 幂等:
-//   - DB 已存在同名规则 -> 跳过,不覆盖用户改动;
-//   - 规则库新增了文件 -> 下次启动自动补种缺失名字;
-//   - 外部目录存在同名 -> 覆盖内嵌(Load 已处理),用户拿到的是最终生效版本。
+// 迁移到「策略引用」新模型后规则不再从属于策略,播种分两步:先补全局库,
+// 再补默认策略的引用。均按 Name 幂等,不覆盖用户已改动的规则内容或已设置的启停。
 func seedDefaultPolicyAndRules() {
 	library, lerr := rules.Load(externalRulesDir())
 	if lerr != nil {
@@ -36,6 +34,55 @@ func seedDefaultPolicyAndRules() {
 		return
 	}
 
+	// ---- 步骤A:把库规则播种为「全局规则库」(不归属任何策略) ----
+	// 按 Name 幂等:已存在仅回填空 description;缺失则插入。记录 name -> rule_id 供步骤B 引用。
+	existing, err := (&db.WafRule{}).GetAll()
+	if err != nil {
+		log.Warnf("seed rules: list library %v", err)
+		return
+	}
+	byName := map[string]db.WafRule{}
+	for _, r := range existing {
+		byName[r.Name] = r
+	}
+	ruleIDByName := map[string]uint{}
+	for _, pr := range library {
+		if old, ok := byName[pr.Name]; ok {
+			if old.Description == "" && pr.Description != "" {
+				old.Description = pr.Description
+				if err := old.Update(); err != nil {
+					log.Warnf("backfill rule %q description: %v", pr.Name, err)
+				}
+			}
+			ruleIDByName[pr.Name] = old.ID
+			continue
+		}
+		stage := pr.Phase
+		if stage == "" {
+			stage = "request"
+		}
+		level := pr.Level
+		if level == "" {
+			level = "medium"
+		}
+		r := db.WafRule{
+			Name:        pr.Name,
+			Kind:        rules.ValidKind(pr.Kind),
+			Stage:       stage,
+			ThreatLevel: level,
+			Category:    pr.Category,
+			Description: pr.Description,
+			Content:     pr.Content,
+			Enabled:     pr.Enabled, // 库默认 false,避免刚启动就对新流量误伤。
+		}
+		if err := r.Insert(); err != nil {
+			log.Warnf("seed rule %q: %v", pr.Name, err)
+			continue
+		}
+		ruleIDByName[pr.Name] = r.ID
+	}
+
+	// ---- 步骤B:确保「默认策略」存在(沿用回落/新建),并引用全部库规则 ----
 	policies, err := (&db.WafPolicy{}).GetAll()
 	if err != nil {
 		log.Warnf("seed policy: list %v", err)
@@ -52,8 +99,7 @@ func seedDefaultPolicyAndRules() {
 		}
 	}
 	// 2) 找不到但已有其它策略(线上早期部署常见,如「基础防护」):
-	//    回落到 ID 最小的既有策略,让规则库能补种进去;旧版这里直接 return,
-	//    导致容器升级后规则页空、态势页无数据。
+	//    回落到 ID 最小的既有策略,让规则库引用能补种进去,避免升级后规则页空。
 	if !found && len(policies) > 0 {
 		min := policies[0]
 		for _, p := range policies[1:] {
@@ -84,48 +130,21 @@ func seedDefaultPolicyAndRules() {
 		}
 	}
 
-	existing, err := (&db.WafRule{}).GetByPolicy(target.ID)
-	if err != nil {
-		log.Warnf("seed rules: list %v", err)
-		return
+	// 仅为「默认策略」尚未引用的库规则建立引用,不覆盖用户已设置的启停。
+	linked := map[uint]bool{}
+	if links, lerr := (&db.WafPolicyRule{}).GetByPolicy(target.ID); lerr == nil {
+		for _, l := range links {
+			linked[l.RuleId] = true
+		}
 	}
-	byName := map[string]db.WafRule{}
-	for _, r := range existing {
-		byName[r.Name] = r
-	}
+	link := db.WafPolicyRule{}
 	for _, pr := range library {
-		if old, ok := byName[pr.Name]; ok {
-			// 早期播种漏存了 description(该列是后加的),这里按需回填,
-			// 只补空字段,不覆盖用户已改过的说明。
-			if old.Description == "" && pr.Description != "" {
-				old.Description = pr.Description
-				if err := old.Update(); err != nil {
-					log.Warnf("backfill rule %q description: %v", pr.Name, err)
-				}
-			}
+		rid := ruleIDByName[pr.Name]
+		if rid == 0 || linked[rid] {
 			continue
 		}
-		stage := pr.Phase
-		if stage == "" {
-			stage = "request"
-		}
-		level := pr.Level
-		if level == "" {
-			level = "medium"
-		}
-		r := db.WafRule{
-			PolicyId:    target.ID,
-			Name:        pr.Name,
-			Kind:        rules.ValidKind(pr.Kind),
-			Stage:       stage,
-			ThreatLevel: level,
-			Category:    pr.Category,
-			Description: pr.Description,
-			Content:     pr.Content,
-			Enabled:     pr.Enabled, // 库默认 false,避免刚启动就对新流量误伤。
-		}
-		if err := r.Insert(); err != nil {
-			log.Warnf("seed rule %q: %v", pr.Name, err)
+		if err := link.UpsertLink(target.ID, rid, pr.Enabled); err != nil {
+			log.Warnf("seed policy rule link %q: %v", pr.Name, err)
 		}
 	}
 }

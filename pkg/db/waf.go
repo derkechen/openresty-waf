@@ -141,16 +141,20 @@ func (t *WafSiteBinding) DeleteAll(ids []uint) error {
 	return Db.Delete(t, "id IN ?", ids).Error
 }
 
-// WafRule 是用户自定义规则。Kind 区分两种形式:
+// WafRule 是全局规则库中的一条规则定义(可复用资产),不再从属于某个策略。
+// 策略通过 WafPolicyRule 关联表"引用"库里的规则,并在关联上各自启停;
+// 同一条规则可被任意多个策略复用,改内容即全局生效。
+//
+// Kind 区分两种形式:
 //   - "lua"(默认):content 为一段 Lua chunk,直接交给引擎执行;
 //   - "dsl":content 为声明式 JSON(matcher/action),同步器会渲染成
 //     `return waf.dsl_exec([[<json>]])` 的薄壳 chunk,保持引擎侧加载协议不变。
 //
+// Enabled 是库级 kill switch:置假则该规则对所有引用它的策略都不下发。
 // Category 由规则库(pkg/rules/library/*.json)带过来,给态势页做维度聚合用;
 // 用户在前端手动新建规则时可以留空,后端会按 unknown 处理。
 type WafRule struct {
 	Model
-	PolicyId    uint   `json:"policy_id"`
 	Name        string `gorm:"type:varchar(64)" json:"name"`
 	Kind        string `gorm:"type:varchar(16);default:lua" json:"kind"`
 	Stage       string `gorm:"type:varchar(32)" json:"stage"`
@@ -182,15 +186,6 @@ func (t *WafRule) GetAll() ([]WafRule, error) {
 	return list, nil
 }
 
-func (t *WafRule) GetByPolicy(policyId uint) ([]WafRule, error) {
-	var list []WafRule
-	err := Db.Where("policy_id = ?", policyId).Order("id asc").Find(&list).Error
-	if err != nil {
-		return nil, err
-	}
-	return list, nil
-}
-
 func (t *WafRule) Insert() error {
 	return Db.Create(t).Error
 }
@@ -201,6 +196,80 @@ func (t *WafRule) Update() error {
 
 func (t *WafRule) DeleteAll(ids []uint) error {
 	return Db.Delete(t, "id IN ?", ids).Error
+}
+
+// WafPolicyRule 是"策略引用某条全局规则"的多对多关联。
+// Enabled 表达"该策略是否启用这条被引用的规则",是策略级启停主开关;
+// 与规则自身库级 WafRule.Enabled 叠加(两者皆真)后才真正下发到引擎。
+type WafPolicyRule struct {
+	Model
+	PolicyId uint `gorm:"index:idx_policy_rule;uniqueIndex:ux_policy_rule" json:"policy_id"`
+	RuleId   uint `gorm:"index:ux_policy_rule" json:"rule_id"`
+	Enabled  bool `json:"enabled"`
+}
+
+func (t *WafPolicyRule) Count() (int64, error) {
+	var count int64
+	err := Db.Model(t).Count(&count).Error
+	return count, err
+}
+
+func (t *WafPolicyRule) GetAll() ([]WafPolicyRule, error) {
+	var list []WafPolicyRule
+	err := Db.Order("policy_id asc, rule_id asc").Find(&list).Error
+	if err != nil {
+		return nil, err
+	}
+	return list, nil
+}
+
+func (t *WafPolicyRule) GetByPolicy(policyId uint) ([]WafPolicyRule, error) {
+	var list []WafPolicyRule
+	err := Db.Where("policy_id = ?", policyId).Order("rule_id asc").Find(&list).Error
+	if err != nil {
+		return nil, err
+	}
+	return list, nil
+}
+
+// UpsertLink 幂等地新增或更新一条"策略 -> 规则"引用。
+func (t *WafPolicyRule) UpsertLink(policyId, ruleId uint, enabled bool) error {
+	var old WafPolicyRule
+	err := Db.First(&old, "policy_id = ? AND rule_id = ?", policyId, ruleId).Error
+	if err == nil {
+		if old.Enabled != enabled {
+			old.Enabled = enabled
+			return Db.Save(&old).Error
+		}
+		return nil
+	}
+	link := WafPolicyRule{PolicyId: policyId, RuleId: ruleId, Enabled: enabled}
+	return Db.Create(&link).Error
+}
+
+func (t *WafPolicyRule) SetLinkEnabled(policyId, ruleId uint, enabled bool) error {
+	return Db.Model(t).Where("policy_id = ? AND rule_id = ?", policyId, ruleId).
+		Update("enabled", enabled).Error
+}
+
+func (t *WafPolicyRule) DeleteLink(policyId, ruleId uint) error {
+	return Db.Where("policy_id = ? AND rule_id = ?", policyId, ruleId).Delete(t).Error
+}
+
+// DeleteByRuleIds 在删除全局规则时级联清理其所有策略引用,避免孤儿关联。
+func (t *WafPolicyRule) DeleteByRuleIds(ruleIds []uint) error {
+	if len(ruleIds) == 0 {
+		return nil
+	}
+	return Db.Where("rule_id IN ?", ruleIds).Delete(t).Error
+}
+
+// DeleteByPolicy 在删除策略时清理其全部规则引用。
+func (t *WafPolicyRule) DeleteByPolicy(policyIds []uint) error {
+	if len(policyIds) == 0 {
+		return nil
+	}
+	return Db.Where("policy_id IN ?", policyIds).Delete(t).Error
 }
 
 // WafEvent 记录一次引擎侧的拦截事件,由 nginx/lua/waf.lua 落到

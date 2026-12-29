@@ -139,6 +139,11 @@ func New(jwtKey string) *echo.Echo {
 	ag.PUT("/waf/rules", setWafRule)
 	ag.DELETE("/waf/rules", delWafRules)
 
+	ag.GET("/waf/policy-rules", getPolicyRules)
+	ag.POST("/waf/policy-rules", addPolicyRules)
+	ag.PUT("/waf/policy-rules", setPolicyRule)
+	ag.DELETE("/waf/policy-rules", delPolicyRule)
+
 	ag.GET("/waf/bindings", getWafBindings)
 	ag.POST("/waf/bindings", addWafBinding)
 	ag.PUT("/waf/bindings", setWafBinding)

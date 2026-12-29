@@ -61,21 +61,14 @@ func triggerWafSync() {
 	}()
 }
 
-// validateWafRule 对新增/更新自定义规则做必填与基本合法性检查:
-//   - policy_id 必须存在且策略启用;
+// validateWafRule 对新增/更新全局规则做必填与基本合法性检查:
 //   - name 不能为空且长度合理(UI 列表需要辨认);
 //   - content 不能为空,否则渲染出的 lua 文件永远只会执行站点限定 guard,
 //     用户会误以为“规则已生效”。
 //
+// 规则是全局库资产,不再绑定策略;策略通过「策略引用规则」关联使用它。
 // 返回非空字符串视为错误信息,调用方将其作为 JSON error 直接回给前端。
 func validateWafRule(r *db.WafRule) string {
-	if r.PolicyId == 0 {
-		return "必须选择所属策略(先在「防护策略」创建并保存)"
-	}
-	var pol db.WafPolicy
-	if err := pol.Get(r.PolicyId); err != nil {
-		return fmt.Sprintf("策略 #%d 不存在,请重新选择", r.PolicyId)
-	}
 	name := strings.TrimSpace(r.Name)
 	if name == "" {
 		return "规则名称不能为空"
@@ -191,6 +184,10 @@ func delWafPolicies(c echo.Context) error {
 	if err := (&db.WafPolicy{}).DeleteAll(req.Keys); err != nil {
 		return wafErr(c, err)
 	}
+	// 清理这些策略对全局规则的引用,避免孤儿关联。
+	if err := (&db.WafPolicyRule{}).DeleteByPolicy(req.Keys); err != nil {
+		return wafErr(c, err)
+	}
 	triggerWafSync()
 	return c.JSON(http.StatusOK, "OK")
 }
@@ -202,14 +199,7 @@ func getWafRules(c echo.Context) error {
 	if err != nil {
 		return wafErr(c, err)
 	}
-	policies, err := (&db.WafPolicy{}).GetAll()
-	if err != nil {
-		return wafErr(c, err)
-	}
-	return c.JSON(http.StatusOK, echo.Map{
-		"rules":          list,
-		"policy_options": optionsFromPolicies(policies),
-	})
+	return c.JSON(http.StatusOK, echo.Map{"rules": list})
 }
 
 func addWafRule(c echo.Context) error {
@@ -260,6 +250,145 @@ func delWafRules(c echo.Context) error {
 		return wafErr(c, err)
 	}
 	if err := (&db.WafRule{}).DeleteAll(req.Keys); err != nil {
+		return wafErr(c, err)
+	}
+	// 级联清理这些规则在所有策略上的引用,避免孤儿关联。
+	if err := (&db.WafPolicyRule{}).DeleteByRuleIds(req.Keys); err != nil {
+		return wafErr(c, err)
+	}
+	triggerWafSync()
+	return c.JSON(http.StatusOK, "OK")
+}
+
+// ---------- policy-rules (策略引用全局规则库) ----------
+
+// policyRuleView 是「某策略对某条全局规则的引用视图」:规则元数据 + 两级启停。
+type policyRuleView struct {
+	Id          uint   `json:"id"`
+	Name        string `json:"name"`
+	Kind        string `json:"kind"`
+	Stage       string `json:"stage"`
+	ThreatLevel string `json:"threat_level"`
+	Category    string `json:"category"`
+	Description string `json:"description"`
+	RuleEnabled bool   `json:"rule_enabled"` // 库级启用(规则自身)
+	Enabled     bool   `json:"enabled"`      // 策略关联级启用
+	Linked      bool   `json:"linked"`       // 该策略是否已引用
+}
+
+// getPolicyRules 返回指定策略「已引用的规则」与「库中尚未引用的可选规则」。
+func getPolicyRules(c echo.Context) error {
+	var q struct {
+		PolicyId uint `query:"policy_id"`
+	}
+	_ = c.Bind(&q)
+	if q.PolicyId == 0 {
+		return wafErr(c, fmt.Errorf("缺少 policy_id"))
+	}
+	var pol db.WafPolicy
+	if err := pol.Get(q.PolicyId); err != nil {
+		return wafErr(c, fmt.Errorf("策略 #%d 不存在", q.PolicyId))
+	}
+	all, err := (&db.WafRule{}).GetAll()
+	if err != nil {
+		return wafErr(c, err)
+	}
+	links, err := (&db.WafPolicyRule{}).GetByPolicy(q.PolicyId)
+	if err != nil {
+		return wafErr(c, err)
+	}
+	linkByRule := make(map[uint]db.WafPolicyRule, len(links))
+	for _, l := range links {
+		linkByRule[l.RuleId] = l
+	}
+
+	linked := make([]policyRuleView, 0)
+	available := make([]policyRuleView, 0)
+	for _, r := range all {
+		v := policyRuleView{
+			Id: r.ID, Name: r.Name, Kind: r.Kind, Stage: r.Stage,
+			ThreatLevel: r.ThreatLevel, Category: r.Category,
+			Description: r.Description, RuleEnabled: r.Enabled,
+		}
+		if l, ok := linkByRule[r.ID]; ok {
+			v.Enabled = l.Enabled
+			v.Linked = true
+			linked = append(linked, v)
+		} else {
+			available = append(available, v)
+		}
+	}
+	return c.JSON(http.StatusOK, echo.Map{
+		"policy":    pol,
+		"rules":     linked,
+		"available": available,
+	})
+}
+
+// addPolicyRules 为策略批量建立对全局规则的引用(幂等),新引用默认关闭不误伤。
+func addPolicyRules(c echo.Context) error {
+	var req struct {
+		PolicyId uint   `json:"policy_id"`
+		RuleIds  []uint `json:"rule_ids"`
+		Enabled  *bool  `json:"enabled"`
+	}
+	if err := c.Bind(&req); err != nil {
+		return wafErr(c, err)
+	}
+	if req.PolicyId == 0 || len(req.RuleIds) == 0 {
+		return wafErr(c, fmt.Errorf("缺少 policy_id 或 rule_ids"))
+	}
+	var pol db.WafPolicy
+	if err := pol.Get(req.PolicyId); err != nil {
+		return wafErr(c, fmt.Errorf("策略 #%d 不存在", req.PolicyId))
+	}
+	enabled := false
+	if req.Enabled != nil {
+		enabled = *req.Enabled
+	}
+	link := db.WafPolicyRule{}
+	for _, rid := range req.RuleIds {
+		if err := link.UpsertLink(req.PolicyId, rid, enabled); err != nil {
+			return wafErr(c, err)
+		}
+	}
+	triggerWafSync()
+	return c.JSON(http.StatusOK, "OK")
+}
+
+// setPolicyRule 切换某策略对某条已引用规则的启停。
+func setPolicyRule(c echo.Context) error {
+	var req struct {
+		PolicyId uint `json:"policy_id"`
+		RuleId   uint `json:"rule_id"`
+		Enabled  bool `json:"enabled"`
+	}
+	if err := c.Bind(&req); err != nil {
+		return wafErr(c, err)
+	}
+	if req.PolicyId == 0 || req.RuleId == 0 {
+		return wafErr(c, fmt.Errorf("缺少 policy_id 或 rule_id"))
+	}
+	if err := (&db.WafPolicyRule{}).SetLinkEnabled(req.PolicyId, req.RuleId, req.Enabled); err != nil {
+		return wafErr(c, err)
+	}
+	triggerWafSync()
+	return c.JSON(http.StatusOK, "OK")
+}
+
+// delPolicyRule 移除某策略对某条规则的引用(不删除全局规则本身)。
+func delPolicyRule(c echo.Context) error {
+	var req struct {
+		PolicyId uint `json:"policy_id"`
+		RuleId   uint `json:"rule_id"`
+	}
+	if err := c.Bind(&req); err != nil {
+		return wafErr(c, err)
+	}
+	if req.PolicyId == 0 || req.RuleId == 0 {
+		return wafErr(c, fmt.Errorf("缺少 policy_id 或 rule_id"))
+	}
+	if err := (&db.WafPolicyRule{}).DeleteLink(req.PolicyId, req.RuleId); err != nil {
 		return wafErr(c, err)
 	}
 	triggerWafSync()

@@ -48,7 +48,7 @@ func TestIngestEventsBasic(t *testing.T) {
 	logPath, _ := setupEventLog(t)
 
 	rule := db.WafRule{
-		PolicyId: 1, Name: "[注入] SQL 注入特征", Stage: "request",
+		Name: "[注入] SQL 注入特征", Stage: "request",
 		ThreatLevel: "high", Category: "injection", Enabled: true,
 	}
 	if err := rule.Insert(); err != nil {

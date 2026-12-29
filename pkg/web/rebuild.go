@@ -17,8 +17,9 @@ import (
 func RebuildAll() error {
 	// 首次启动自动播种一个"本地引擎"节点(OM 自身 OpenResty),让融合开箱即用。
 	seedLocalEngineNode()
-	// 首启动为「默认策略」播种 4 条 uuWAF 参考自定义规则(默认关闭),
-	// 避免新用户在「自定义规则」页面看到空列表而误判功能不可用。
+	// 旧数据迁移:把「规则从属策略」转为「全局规则库 + 策略引用」(幂等,仅升级时搬运一次)。
+	migrateRulesToLibrary()
+	// 首启动/升级把规则库播种为全局资产,并让「默认策略」引用全部规则(默认关闭)。
 	seedDefaultPolicyAndRules()
 
 	certs, err := (&db.Cert{}).GetAll()

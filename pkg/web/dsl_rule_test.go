@@ -16,7 +16,7 @@ import (
 )
 
 // TestAddWafRuleDslRejectsBadSchema DSL 规则入库前必须过 schema,否则返回中文错误,
-// 而不是"看起来成功"但下发后引擎默默失败。
+// 而不是"看起来成功"但下发后引擎默默失败。规则现为全局库资产,不再绑定策略。
 func TestAddWafRuleDslRejectsBadSchema(t *testing.T) {
 	dir := t.TempDir()
 	dsn := filepath.Join(dir, "data.db")
@@ -24,11 +24,6 @@ func TestAddWafRuleDslRejectsBadSchema(t *testing.T) {
 		t.Fatalf("init db: %v", err)
 	}
 	defer func() { _ = db.Close() }()
-
-	pol := db.WafPolicy{Name: "默认策略", Enabled: true}
-	if err := pol.Insert(); err != nil {
-		t.Fatalf("insert policy: %v", err)
-	}
 
 	e := echo.New()
 	ag := e.Group("/api/v1/admin")
@@ -47,11 +42,10 @@ func TestAddWafRuleDslRejectsBadSchema(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			body, _ := json.Marshal(map[string]any{
-				"policy_id": pol.ID,
-				"name":      "bad-dsl",
-				"kind":      "dsl",
-				"content":   tc.content,
-				"enabled":   true,
+				"name":    "bad-dsl",
+				"kind":    "dsl",
+				"content": tc.content,
+				"enabled": true,
 			})
 			req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/waf/rules", bytes.NewReader(body))
 			req.Header.Set("Content-Type", "application/json")
@@ -77,7 +71,7 @@ func TestAddWafRuleDslRejectsBadSchema(t *testing.T) {
 }
 
 // TestAddWafRuleDslAcceptsValid 校验通过的 DSL 应能入库,并让 rules.ValidKind
-// 把空 kind 归一为 lua。
+// 把空 kind 归一为 lua。全局规则库模型下无需 policy_id。
 func TestAddWafRuleDslAcceptsValid(t *testing.T) {
 	dir := t.TempDir()
 	dsn := filepath.Join(dir, "data.db")
@@ -86,22 +80,16 @@ func TestAddWafRuleDslAcceptsValid(t *testing.T) {
 	}
 	defer func() { _ = db.Close() }()
 
-	pol := db.WafPolicy{Name: "默认策略", Enabled: true}
-	if err := pol.Insert(); err != nil {
-		t.Fatalf("insert policy: %v", err)
-	}
-
 	e := echo.New()
 	ag := e.Group("/api/v1/admin")
 	ag.POST("/waf/rules", addWafRule)
 
 	content := `{"version":1,"action":"block","logic":"any","conditions":[{"field":"uri","op":"contains","value":"/admin"}]}`
 	body, _ := json.Marshal(map[string]any{
-		"policy_id": pol.ID,
-		"name":      "dsl-ok",
-		"kind":      "dsl",
-		"content":   content,
-		"enabled":   true,
+		"name":    "dsl-ok",
+		"kind":    "dsl",
+		"content": content,
+		"enabled": true,
 	})
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/waf/rules", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")

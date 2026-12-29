@@ -18,7 +18,7 @@
         <div class="nav-group">安全防护 (uuWAF)</div>
         <router-link to="/waf/nodes">防护节点</router-link>
         <router-link to="/waf/policies">防护策略</router-link>
-        <router-link to="/waf/rules">自定义规则</router-link>
+        <router-link to="/waf/rules">规则库</router-link>
         <router-link to="/waf/bindings">站点防护绑定</router-link>
 
         <div class="nav-group">系统</div>
@@ -59,7 +59,8 @@ const titles = {
   settings: '系统设置',
   'waf-nodes': 'uuWAF 防护节点',
   'waf-policies': '防护策略',
-  'waf-rules': '自定义防护规则',
+  'waf-policy-rules': '策略引用规则',
+  'waf-rules': '规则库',
   'waf-bindings': '站点防护绑定',
 }
 
@@ -71,8 +72,9 @@ const hints = {
   settings: 'OM 全局 OpenResty 配置片段(ssl / gzip / proxy / log 等),保存后自动 reload 生效。',
   users: '后台账号。role: 0=管理员,1=普通用户。启用 OTP 后登录需动态口令。',
   'waf-nodes': '默认使用本地引擎(OM 自身 OpenResty):配置目录 /opt/om/nginx/lua,证书目录与 reload 命令留空即走内置热加载,无需 MySQL。',
-  'waf-policies': '策略是防护参数的模板:抗 CC 阈值/窗口/封禁时长生效,配合「规则」里的自定义规则使用。域名不在此处维护,统一在「站点防护绑定」里选择 OM 站点。语义/AI/RASP 等高级引擎属闭源部分,本地引擎不执行。',
-  'waf-rules': '支持两种规则类型:Lua(uuWAF 风格脚本,高级用户)和 DSL(声明式 matcher/action JSON,推荐运维使用)。首启动会自动播种 30+ 条 Lua 参考规则 + 6 条 DSL 示例,默认全部关闭,按需启用。',
+  'waf-policies': '策略是防护参数的模板:抗 CC 阈值/窗口/封禁时长生效;并在「管理规则」里从全局规则库勾选要启用的自定义规则(多对多引用,同一规则可被多个策略复用)。域名不在此处维护,统一在「站点防护绑定」里选择 OM 站点。语义/AI/RASP 等高级引擎属闭源部分,本地引擎不执行。',
+  'waf-policy-rules': '为当前策略管理它引用的全局规则:从规则库添加引用、在本策略下启停、或移除引用。规则内容请到「规则库」修改;一条规则可被多个策略各自引用与独立启停。',
+  'waf-rules': '全局可复用的规则库(Lua / DSL)。规则不再从属于某个策略,而是由各策略在此之外「引用」使用。支持两种类型:Lua(uuWAF 风格脚本)和 DSL(声明式 matcher/action JSON)。首启动自动播种 30+ 条 Lua 参考规则 + 6 条 DSL 示例,默认全部关闭。此处「库级启用」是总开关,关闭则对所有引用它的策略都不下发。',
   'waf-bindings': '把 OM 站点(域名唯一来源)绑定到某节点启用的防护策略。此处不重复录入域名 —— 站点即下拉选项。',
 }
 

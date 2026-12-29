@@ -72,7 +72,7 @@ func Render(node db.WafNode, bindings []db.WafSiteBinding, sites map[db.Site]str
 		if !ok {
 			continue
 		}
-		if _, ok := policies[b.PolicyId]; !ok {
+		if p, ok := policies[b.PolicyId]; !ok || !p.Enabled {
 			continue
 		}
 		if policyDomains[b.PolicyId] == nil {
@@ -92,7 +92,7 @@ func Render(node db.WafNode, bindings []db.WafSiteBinding, sites map[db.Site]str
 			continue
 		}
 		pol, ok := policies[b.PolicyId]
-		if !ok {
+		if !ok || !pol.Enabled {
 			continue
 		}
 		domains := parseDomains(site.Domains)
@@ -113,11 +113,9 @@ func Render(node db.WafNode, bindings []db.WafSiteBinding, sites map[db.Site]str
 		ccLua := renderCCRule(site.ID, domains, pol)
 		files = append(files, renderedFile{Rel: "om_waf/rules/cc-" + itoa(site.ID) + ".lua", Data: []byte(ccLua)})
 
-		// 该策略下的自定义规则。Kind=lua 直接包行,Kind=dsl 先渲染为 Lua 壳。
+		// 该策略引用的自定义规则(有效性已在 sync 侧按关联+库级 enabled 过滤)。
+		// Kind=lua 直接包行,Kind=dsl 先渲染为 Lua 壳。
 		for _, r := range rulesByPolicy[pol.ID] {
-			if !r.Enabled {
-				continue
-			}
 			name := "om_waf/rules/custom-" + itoa(pol.ID) + "-" + itoa(r.ID) + ".lua"
 			body := ruleBody(r)
 			files = append(files, renderedFile{Rel: name, Data: []byte(wrapCustomRule(body, sortedDomains(policyDomains[pol.ID])))})

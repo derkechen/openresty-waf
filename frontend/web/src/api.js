@@ -87,6 +87,12 @@ export const api = {
   setWafRule: (b) => req('PUT', '/api/v1/admin/waf/rules', b),
   delWafRules: (keys) => req('DELETE', '/api/v1/admin/waf/rules', { keys }),
 
+  // ---- 策略引用全局规则库(多对多) ----
+  getPolicyRules: (pid) => req('GET', '/api/v1/admin/waf/policy-rules?policy_id=' + encodeURIComponent(pid)),
+  addPolicyRules: (b) => req('POST', '/api/v1/admin/waf/policy-rules', b),
+  setPolicyRule: (b) => req('PUT', '/api/v1/admin/waf/policy-rules', b),
+  delPolicyRule: (b) => req('DELETE', '/api/v1/admin/waf/policy-rules', b),
+
   getWafBindings: () => req('GET', '/api/v1/admin/waf/bindings'),
   addWafBinding: (b) => req('POST', '/api/v1/admin/waf/bindings', b),
   setWafBinding: (b) => req('PUT', '/api/v1/admin/waf/bindings', b),

@@ -13,7 +13,7 @@
         <thead>
           <tr>
             <th v-for="c in columns" :key="c.key">{{ c.label }}</th>
-            <th style="width: 140px">操作</th>
+            <th style="white-space: nowrap">操作</th>
           </tr>
         </thead>
         <tbody>
@@ -24,6 +24,7 @@
               <span v-else>{{ render(c, r) }}</span>
             </td>
             <td>
+              <slot name="row-actions" :row="r" />
               <button class="btn ghost sm" @click="openEdit(r)">编辑</button>
               <button class="btn danger sm" @click="del(r)">删除</button>
             </td>

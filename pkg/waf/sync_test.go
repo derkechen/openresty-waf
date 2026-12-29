@@ -24,7 +24,7 @@ func sampleState() (db.WafNode, []db.WafSiteBinding, []db.Site, map[uint]db.Cert
 	pol := db.WafPolicy{Name: "std", Enabled: true, CCWindow: 60, CCThreshold: 300, CCBlockTime: 300, SemanticLevel: 2}
 	pol.ID = 3
 
-	rule := db.WafRule{PolicyId: 3, Name: "deny-foo", Stage: "request", ThreatLevel: "high", Enabled: true, Content: "return waf.RULE_BLOCK"}
+	rule := db.WafRule{Name: "deny-foo", Stage: "request", ThreatLevel: "high", Enabled: true, Content: "return waf.RULE_BLOCK"}
 	rule.ID = 7
 
 	return node,

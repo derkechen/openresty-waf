@@ -1,9 +1,9 @@
 <template>
   <Crud
     ref="crud"
-    title="自定义规则"
+    title="规则库"
     add-label="新增规则"
-    empty-hint="当前列表为空。如果从未启动过服务,首启动会自动播种参考规则到「默认策略」下;若已有其它策略但未看到它们,请确认「默认策略」是否存在,或直接从右上「新增规则」创建。"
+    empty-hint="当前规则库为空。首次启动会自动播种 30+ 条 Lua 参考规则与 DSL 示例到全局库(默认关闭)。规则是可复用的全局资产,在「防护策略 → 管理规则」里被各策略引用后才会生效。"
     data-key="rules"
     :columns="columns"
     :fields="fields"
@@ -14,12 +14,7 @@
     :api-del="api.delWafRules"
     :validator="validator"
     @flash="$emit('flash', $event)"
-    @loaded="onLoaded"
-  >
-    <template #toolbar="{ refresh }">
-      <button class="btn ghost sm" style="margin-right: 8px" @click="refresh">刷新策略选项</button>
-    </template>
-  </Crud>
+  />
 </template>
 
 <script>
@@ -193,9 +188,8 @@ export default {
         { key: 'id', label: '#' },
         { key: 'name', label: '名称' },
         { key: 'kind', label: '类型' },
-        { key: 'policy_id', label: '策略 #' },
         { key: 'threat_level', label: '威胁等级', format: (v) => THREAT_CN[v] || v || '—' },
-        { key: 'enabled', label: '启用', type: 'bool' },
+        { key: 'enabled', label: '库级启用', type: 'bool' },
         {
           key: 'description',
           label: '说明',
@@ -204,15 +198,6 @@ export default {
         },
       ],
       fields: [
-        {
-          key: 'policy_id',
-          label: '所属策略',
-          type: 'select',
-          options: [],
-          required: true,
-          section: '基本信息',
-          help: '规则必须挂在一个策略下,策略再通过「站点防护绑定」应用到站点。若下拉为空,请先去「防护策略」新建。',
-        },
         { key: 'name', label: '规则名称', required: true, section: '基本信息', placeholder: '如:拦截 SQLi 关键字' },
         {
           key: 'kind',
@@ -246,7 +231,14 @@ export default {
           placeholder: '一句话说明这条规则拦截什么、为何启用',
           help: '列表默认展示该说明(替代原始规则内容)。留空时列表会自动从规则内容生成一句摘要。',
         },
-        { key: 'enabled', label: '启用', type: 'bool', section: '基本信息', help: '关闭时不会渲染到引擎,便于保存草稿。' },
+        {
+          key: 'enabled',
+          label: '库级启用',
+          type: 'bool',
+          section: '基本信息',
+          help:
+            '<b>库级开关(kill switch)</b>:置为关闭时,该规则<b>对所有引用它的策略都不下发</b>,便于整体停用某条规则而不必逐个策略取消。<br>规则能否真正生效,还取决于各策略在「管理规则」里对它的<b>策略级启用</b> —— 两级都为真才会渲染到引擎。',
+        },
         {
           key: 'content',
           label: '规则内容',
@@ -268,13 +260,8 @@ export default {
     }
   },
   methods: {
-    onLoaded(r) {
-      const p = this.fields.find((f) => f.key === 'policy_id')
-      if (p) p.options = (r && r.policy_options) || []
-    },
-    // 业务级校验:与后端保持一致(policy_id 必须存在且不为 0)。
+    // 业务级校验:与后端保持一致(全局规则不再依赖策略)。
     validator(form) {
-      if (!form.policy_id) return '请选择所属策略'
       if (!form.name || !String(form.name).trim()) return '请填写规则名称'
       if (!form.kind) return '请选择规则类型'
       if (!form.content || !String(form.content).trim()) return '请填写规则内容'

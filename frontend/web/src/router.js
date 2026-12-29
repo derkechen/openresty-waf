@@ -17,6 +17,7 @@ const routes = [
       { path: 'settings', name: 'settings', component: () => import('./views/Settings.vue') },
       { path: 'waf/nodes', name: 'waf-nodes', component: () => import('./views/waf/Nodes.vue') },
       { path: 'waf/policies', name: 'waf-policies', component: () => import('./views/waf/Policies.vue') },
+      { path: 'waf/policies/:id/rules', name: 'waf-policy-rules', component: () => import('./views/waf/PolicyRules.vue') },
       { path: 'waf/rules', name: 'waf-rules', component: () => import('./views/waf/Rules.vue') },
       { path: 'waf/bindings', name: 'waf-bindings', component: () => import('./views/waf/Bindings.vue') },
       { path: 'security-posture', name: 'security-posture', component: () => import('./views/SecurityPosture.vue') },

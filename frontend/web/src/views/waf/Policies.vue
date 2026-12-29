@@ -11,7 +11,11 @@
     :api-update="api.setWafPolicy"
     :api-del="api.delWafPolicies"
     @flash="$emit('flash', $event)"
-  />
+  >
+    <template #row-actions="{ row }">
+      <button class="btn ghost sm" @click="gotoRules(row)">管理规则</button>
+    </template>
+  </Crud>
 </template>
 
 <script>
@@ -61,6 +65,11 @@ export default {
         { key: 'remark', label: '备注', section: '其他', full: true },
       ],
     }
+  },
+  methods: {
+    gotoRules(row) {
+      this.$router.push({ name: 'waf-policy-rules', params: { id: String(row.id) } })
+    },
   },
 }
 </script>
