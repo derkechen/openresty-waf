@@ -1172,15 +1172,15 @@ D:\java\Git\usr\bin\ssh.exe -o StrictHostKeyChecking=no root@123.57.29.141 "tr -
 | 1 远端引擎节点 | `waf/Nodes.vue` → 「热加载命令」InfoTip（填了命令=远端引擎，收不到 `human-*.lua`，否则静默全量放行）；`waf/Policies.vue` 人机验证尾句“仅对本地引擎节点生效” | 截图 `test/artifacts/screenshot_step2_reload_cmd.png` |
 | 2 非浏览器客户端 | `waf/Policies.vue` → 强制模式前提 ② | 既有 |
 | 3 HTTPS 前提 | `waf/Policies.vue` 前提 ① + `Settings.vue` 「HTTPS 前提」 | 既有 |
-| 4 首次访问多一次往返 / SEO | `waf/Policies.vue`「体验代价」行；SEO 在 `Settings.vue` 「策略预置」InfoTip | 截图 `screenshot_step5_human_verify.png` |
+| 4 首次访问多一次往返 / SEO | `waf/Policies.vue`「体验代价」行；SEO 在 `Settings.vue` 「策略预置」InfoTip | 截图 `test/artifacts/screenshot_step5_human_verify.png` |
 | 5 `policy_preset=default` 越域 | `Settings.vue` → `hintPreset`「官方规则不按 host 限定」 | 既有 |
 | 6 改规则重新挑战 | `waf/Policies.vue` → 挑战算法 InfoTip | 既有 |
 | 7 不做的事 | `Settings.vue` → metrics 监听地址 InfoTip（“v1 不会把它接入任何仪表盘”） | 既有 |
-| 8 定制页与引擎版本耦合 | `waf/ChallengePage.vue` → `hintMode` 追加“升版的最坏情况是静默降级” | 截图 `screenshot_step4_custom_mode.png` |
-| 9 不定制 DENY/错误页 | `waf/ChallengePage.vue` → 新增 `hintScope`「只管挑战页,不管拒绝页」 | 截图 `screenshot_step3_capability_boundary.png` |
-| 10 实时生效精度边界 | `waf/ChallengePage.vue` → `hintScope`（TTL 上界 / 仅覆盖已启用站点 / assets 无上传口） | 同上 |
-| 11 挑战入口不过 WAF 但自带限流 | `Settings.vue` → `anubisHint`「挑战入口是个例外」 | 本轮补 |
-| 12 pass 只绑源 IP | `waf/Policies.vue` → 人机验证 InfoTip「pass 凭据只绑源 IP」 | 本轮补 |
+| 8 定制页与引擎版本耦合 | `waf/ChallengePage.vue` → `hintMode` 追加“升版的最坏情况是静默降级” | 截图 `test/artifacts/screenshot_step4_custom_mode.png` |
+| 9 不定制 DENY/错误页 | `waf/ChallengePage.vue` → 新增 `hintScope`「只管挑战页,不管拒绝页」 | 截图 `test/artifacts/screenshot_step3_capability_boundary.png` |
+| 10 实时生效精度边界 | `waf/ChallengePage.vue` → `hintScope`（TTL 上界 / 仅覆盖已启用站点 / assets 无上传口） | 同第 9 条那张截图 |
+| 11 挑战入口不过 WAF 但自带限流 | `Settings.vue` → `anubisHint`「挑战入口是个例外」 | 截图 `test/artifacts/screenshot_step6_settings_rl.png` |
+| 12 pass 只绑源 IP | `waf/Policies.vue` → 人机验证 InfoTip「pass 凭据只绑源 IP」 | 截图 `test/artifacts/screenshot_step7_policy_passip.png` |
 
 注意第 10 条里的“默认 1 秒、可设 0-60”与 `pkg/db/anubis.go` 的 `PageCacheTtl` 默认值、`pkg/web/anubis.go` 的取值校验同源；`anubis-page-verify.py` 用例 17 实测 `first_seen_after_save=22ms`，所以 UI 写“≤ TTL”而不是“零延迟”是有现场数据的。
 
