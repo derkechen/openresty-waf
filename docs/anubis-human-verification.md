@@ -817,7 +817,7 @@ test/
 ├─ scripts/
 │  ├─ anubis-env-check.sh      （新）能力/模块/端口/烘焙自检
 │  ├─ anubis-run-g1.sh         （新，实施时补）G1b 镜像能力 + 离线改写断言的一键只读入口
-│  ├─ anubis-config-audit.py    （新，实施时补）§8.3 的 `nginx -T` location 覆盖冒烟断言
+│  ├─ anubis-config-audit.py   （新）§8.3 的 `nginx -T` location 覆盖冒烟断言（已实跑验收，见下）
 │  ├─ anubis-setup.py          （新）建策略+绑定+写 challenge_*+sync+回执
 │  ├─ anubis-verify.sh         （新）端到端用例逐条 PASS/FAIL
 │  ├─ anubis-page-verify.py    （新）挑战页定制专项（实时性/持久化/PID 不变）
@@ -842,6 +842,20 @@ test/
 > 同步器按指纹早退 ⇒ 容器重建后整节点 WAF 规则静默归零而面板仍显示 `result=ok`，以及由此推翻的
 > “用例 19 已跑过就算验过持久化”这一口径）。另 I-21（挑战入口按源 IP 限流回 429）已实施并端到端
 > 验收（`anubis-l2-rl429.sh` 八条断言全绿）。
+>
+> **第八轮：§8.3 那条断言本身被推翻重写了一次**。上一轮写“上表已全部落盘”时，
+> `anubis-config-audit.py` 的文件确实存在，但它**从未能成功跑过一次**：`split_servers` 里
+> `name` 只在 `if name is not None:` 自己包的分支内被赋值（永远为 `None`），而 `walk` 开头
+> `if item[0]=="stmt": continue` 又把 `include X;` 全部跳过。更根本的是思路错：`nginx -T` 是**按文件分段**打印、`include`
+> 不内联展开，所以“按花括号深度切 server”结构性地看不到接缝 location。现行版本先切段、
+> 再递归展开 server 级 `include`、并按 nginx 指令继承区分 `GUARD` / `GUARD*`，额外校验第二跳
+> `human-<id>.lua` 在 `index.txt` 内。
+>
+> 而且它带 `--self-test`（5 条 fixture，其中两条是故意埋的漏洞）。这一条是本轮最重要的
+> 方法论修正：**现场跑出 `unguarded_locations=0` 本身不构成证据**，豁免表调到够宽或解析链
+> 断掉，得到的同样是 0。只有在负样本如期报红的前提下，那个 0 才能写进报告。
+> 实测（新镜像 `sha256:11518137649…`）：`self-test: GREEN` 5/5、`servers=2 unguarded_locations=0`、
+> `STRICT_EXIT=0` → 逐字节证据 `test/artifacts/l2_config_audit.txt`，过程与误判归因见报告 §6.16。
 
 ### 12.1 环境矩阵
 
