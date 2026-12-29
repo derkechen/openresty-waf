@@ -743,7 +743,7 @@ host 网络下 `127.0.0.1:8923` 不对外暴露，**无需新增端口**。补�
 | `challenge_difficulty` | 挑战难度 | number 0–12 | 0 = 用全局默认 4。SHA-256 前导零个数，+1 客户端计算量约 ×16、服务端校验成本基本不变；>6 会明显拖慢低端设备 |
 | `challenge_algorithm` | 挑战算法 | select 默认/fast/slow/sha256/hashx/argon2id/metarefresh/preact | `fast` 兼容最好；`metarefresh` 为无 JS 环境的降级；`preact` 页面更美观但体积更大；`hashx/argon2id` 抗 GPU 更强 |
 | `challenge_exempt_paths` | 豁免路径 | textarea 3 行 | 每行一条，前缀匹配，末尾 `*` 通配。示例：`/.well-known/`、`/robots.txt`、`/api/webhook*` |
-| `challenge_exempt_ua` | 豁免 User-Agent | textarea 3 行 | 每行一条正则（忽略大小写），例：`(google|bing)bot`、`curl/\d`。用于放行必须直连的合法爬虫与监控 |
+| `challenge_exempt_ua` | 豁免 User-Agent | textarea 3 行 | 每行一条正则（忽略大小写），例：`(google\|bing)bot`、`curl/\d`。用于放行必须直连的合法爬虫与监控 |
 | `challenge_exempt_ip` | 豁免来源 IP | textarea 3 行 | 每行一条 IP 或 CIDR，例：`203.0.113.5`、`10.0.0.0/8`。用于内部服务、支付回调 |
 
 `columns` 增加 `{ key: 'challenge_mode', label: '人机验证', format: modeLabel }`（`off → "—"`，`observe → "观察"`，`enforce → "强制"`）。
@@ -974,6 +974,51 @@ D:\java\Git\usr\bin\ssh.exe -o StrictHostKeyChecking=no root@123.57.29.141 "tr -
 > 靶机是公网机且常驻其它站点，且回环 IP 不在「高频错误防护」的豁免表内（见改进计划 I-5），
 > `-c 100 -d 60` 完全可能把测试 IP 自己封掉、顺带影响同机业务。所以首次实测建议 `-c 20 -d 15`。
 
+#### 12.3.1 用例 27–29 实测结论（2026-12-29，用户已授权按 `-c 100 -d 60` 跑完）
+
+上面“建议 `-c 20 -d 15`”的保守前提已被实测推翻一半：打 **挑战入口**时 `c=100` 是安全的，因为
+`location ^~ /.om-challenge/` 刻意不 include `waf_access.conf`，整套 WAF（含抗 CC）都不覆盖它 ——
+实测同一源 IP 对其发 14448 次/60.2s，`cc-1.lua` 事件 **0 条**。但打**业务路径**时必须临时抬
+`cc_threshold` 并换源 IP（否则 60 次/60 秒就进 300 秒静默封禁，而 `silent_close` 在客户端只表现为
+`RemoteDisconnected`）。手法详见 `docs/anubis-runbook.md` §6.2。
+
+| 腿 | QPS | P50 | P95 | 错误率 | 备注 |
+|---|---|---|---|---|---|
+| 挑战页，不改写（透传） | 239.6 | 341 ms | 801 ms | 0% | `status=401`、无 `X-Om-Challenge` |
+| 挑战页，`native` 注入 | 224.4 | 360 ms | 865 ms | 0% | `status=200`、`X-Om-Challenge: rewritten` |
+| 挑战页，`custom` 整页 | 216.4 | 377 ms | 910 ms | 0% | 同上，页面字节最大的一腿 |
+| 业务路径 `enforce`（无 pass） | 224.7 | 344 ms | 827 ms | 0% | 全 307 |
+| 业务路径 `off`（基线） | 277.6 | 325 ms | 666 ms | 0% | `anubis` RSS 采样为 0，即进程真的停了 |
+| 难度 4 / 6 / 8（服务端腿） | 222.4 / 226.3 / 221.0 | — | — | 0% | 极差 2.4% 且非单调；难度已从实发页面回读 `"difficulty":N` 自证 |
+
+**三条可用结论**：
+
+1. **改写层有成本且单调**（不改写 > `native` > `custom`），但在 `c=100` 下没把挑战页打成瓶颈。
+2. **服务端「签发」代价与 `difficulty` 无关**（实测）；而 UI 里已写明的“服务端校验成本基本不变”
+   （`Policies.vue` 的 `challenge_difficulty` help、`Settings.vue` 的 `hintDifficulty`）本轮**未测到**，
+   它是机制推断（解 = 重算一次哈希再比前缀）。两者合起来才支撑“改难度不吃服务端容量”这句结论；
+   实测到的签发那一半已写进两份 README 与 `docs/anubis-runbook.md` §6.1，而 §14.6 讲的是另一件事
+   （改难度/算法会让已持 pass 的客户端重解）。**待补**：低端设备的解题 wall time（需 I-23 的
+   求解器或真机计时），UI 推荐上限应由它而不是服务端容量决定。
+3. **`enforce` 相对 `off` 的上界代价：QPS 约 -19%、P95 +24%、CPU +33%**。这是**上界**，因为没采到
+   “已持 pass Cookie”的腿；且这三行来自 `d=30` 轮，**那一轮的实测噪声地板就有 9.6%**，所以只当
+   数量级看。
+
+**引用约束（必须随数字一起传递）**：同工况跨轮能差 7%（同轮内分辨率约 2~3%）。所以上表的
+**腿间排序可信，绝对百分比不可信**；“改写层成本 = 6.3%”这类写法不得引用。
+
+**两个被数据挖出来的设计问题**（它们不在用例集里，所以不会让任何一条用例变红）：
+
+- **I-21**：`/.om-challenge/` 为了防递归而绕开整套 WAF ⇒ 挑战入口**零限流**。它恰是 `enforce` 下
+  唯一不需任何凭据就能访问、且每发都要 Anubis 签新 nonce 的公开入口（成本不对称的放大器）。
+  建议：在 `challenge_page.lua` 开头加按 IP 独立计数，超阈回 **429 + `Retry-After`**（不是 `block`）。
+- **I-22**：Anubis 的 pass JWT 同时绑 `User-Agent` 与 `X-Real-IP`（实测：UA 不动、只换源 IP 仍 307）
+  ⇒ 移动网络切网、CGNAT 出口漂移、IPv6 临时地址重写都会让用户反复重解。用例 29 的 passing 腿
+  也因此在本轮工具下**结构性不可测**（I-23），需压测端自带 PoW 求解器。
+
+**本轮没改的调参项**：`default_difficulty=4`（缺浏览器 wall time）、`page_cache_ttl=1s`（已证读盘
+不是热点，无需调）、`proxy_read_timeout=2s`（只有 307 腿 P95=827ms 作参照，passing 态待补）。
+
 **红线（继承 `waf-test-spec.md §10` 并追加）**
 
 - `enforce` 只在**测试专用路径/站点**上常驻；测完立刻 `anubis-teardown.py` 复位为 `off`。
@@ -1040,6 +1085,8 @@ D:\java\Git\usr\bin\ssh.exe -o StrictHostKeyChecking=no root@123.57.29.141 "tr -
 8. **挑战页定制与 Anubis 版本耦合**：`native`/`custom` 都依赖“挑战数据内联在 `<head>`”这一实现细节（`web/index_templ.go`）。Anubis 升版必须重跑 §12 的用例 12/13；即使回归失败，第 8 步“异常则原样输出”也只能保证页面可用，**不能保证定制样式仍在**（静默降级为官方页 + error.log 一条 WARN）。
 9. **只定制挑战页，不定制 DENY/错误页**：拒绝场景走项目既有拦截页；Anubis 自带的 `/~error` 类页面在 subrequest 模式下不在链路上，v1 不提供其模板。
 10. **实时生效的精度边界**：“实时”指≤ `page_cache_ttl`（默认 1s），不是零延迟；且仅覆盖“已部署、已启用人机验证”的站点，远端引擎节点的挑战页 v1 不同步（与 §14.1 同理）。assets 无上传 UI，需挂卷或 `docker cp`。
+11. **挑战入口自身不受限流保护**（L2 实测发现，对应改进计划 I-21）：`/.om-challenge/` 为了防止“挑战页自己再触发一次人机验证”的死循环，刻意不 include `waf_access.conf`；代价是抗 CC、IP 黑名单、地域、URL 特征规则**全部不覆盖这个入口**（实测：同一源 IP 对其发 14448 次/60.2s，`cc-1.lua` 事件 0 条）。运维侧临时缓解：在边缘（云安全组 / 上层 nginx）对 `/.om-challenge/` 单独限速；根因修法见 I-21（独立计数 + 429）。
+12. **pass 凭据绑 UA 与源 IP**（对应 I-22）：Anubis 的 pass JWT 带 `restrictions`，挑战 JSON 的 `challenge.metadata` 写入 `User-Agent` 与 `X-Real-IP`。实测：UA 完全不动、只换源 IP 仍返 307。因此手机在 4G/WiFi 切换、运营商 CGNAT 出口漂移、IPv6 临时地址重写都会让用户重新解题；自动化与压测也不能复用浏览器解出的 Cookie。这是上游的安全语义（阻止凭据被盗用），**默认不关**；移动端流量重的站点建议 `observe` 而不是无条件 `enforce`。
 
 ---
 
