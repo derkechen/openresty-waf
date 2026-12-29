@@ -26,7 +26,12 @@ func setupPosture(t *testing.T) string {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	t.Setenv("OM_WAF_EVENT_LOG", filepath.Join(dir, "waf_events.log"))
-	// 让 Lua 侧 stats 拉取失败也不影响主流程(fetchOmStatsRaw 返回空 Result)。
+	// 隔离现网:把 stats 拉取指向一个不存在的端口。不这么做的话，单测在“跑着服务的
+	// 机器”上会读到真实流量并多出几十个分钟桶 —— 本轮在靶机上实测到这个假失败，
+	// 而在开发机上因为 80 端口没人监听而恰好通过。“只在开发机绿”不是绿。
+	old := omStatsURL
+	omStatsURL = "http://127.0.0.1:1/om_stats"
+	t.Cleanup(func() { omStatsURL = old })
 	return dir
 }
 

@@ -38,9 +38,14 @@ func rangeToWindow(r string) (time.Duration, string) {
 	return 24 * time.Hour, "minute"
 }
 
+// omStatsURL 是 Lua 侧聚合统计的拉取地址。生产默认不变;抽成变量只为了单测能把它
+// 指向一个不存在的端口 —— 否则单测会读到宿主机的真实流量统计(在靶机上实测过:
+// 一台跑着现网服务的机器上,TestDashboardTimeseriesBucketing 因为多收 55 个真实分钟桶而挂)。
+var omStatsURL = "http://127.0.0.1/om_stats"
+
 // fetchOmStatsRaw 拉取 Lua 侧的聚合数据;失败时返回空 gjson.Result,调用方按 .Exists() 判断。
 func fetchOmStatsRaw() gjson.Result {
-	data, err := util.HttpGet("http://127.0.0.1/om_stats?t=s")
+	data, err := util.HttpGet(omStatsURL + "?t=s")
 	if err != nil {
 		return gjson.Result{}
 	}
