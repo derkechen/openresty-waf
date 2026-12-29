@@ -116,33 +116,33 @@ func errOf(t *testing.T, rec *httptest.ResponseRecorder) string {
 
 func validAnubisBody() map[string]interface{} {
 	return map[string]interface{}{
-		"enabled":             true,
-		"managed":             "managed",
-		"bind":                "127.0.0.1:8923",
-		"metrics_bind":        "127.0.0.1:9091",
-		"policy_preset":       "minimal",
-		"default_difficulty":  4,
-		"default_algorithm":   "fast",
-		"cookie_expiration":   "168h",
-		"cookie_secure":       true,
-		"cookie_same_site":    "None",
-		"cookie_http_only":    false,
-		"require_https":       true,
-		"fail_open":           true,
-		"log_level":           "INFO",
-		"page_rewrite":        "native",
-		"page_sync":           "db",
-		"page_cache_ttl":      1,
+		"enabled":            true,
+		"managed":            "managed",
+		"bind":               "127.0.0.1:8923",
+		"metrics_bind":       "127.0.0.1:9091",
+		"policy_preset":      "minimal",
+		"default_difficulty": 4,
+		"default_algorithm":  "fast",
+		"cookie_expiration":  "168h",
+		"cookie_secure":      true,
+		"cookie_same_site":   "None",
+		"cookie_http_only":   false,
+		"require_https":      true,
+		"fail_open":          true,
+		"log_level":          "INFO",
+		"page_rewrite":       "native",
+		"page_sync":          "db",
+		"page_cache_ttl":     1,
 	}
 }
 
 func pageBody(siteId uint, mode, template, title string) map[string]interface{} {
 	return map[string]interface{}{
-		"site_id": siteId,
-		"enabled": true,
-		"mode":    mode,
+		"site_id":  siteId,
+		"enabled":  true,
+		"mode":     mode,
 		"template": template,
-		"title":   title,
+		"title":    title,
 	}
 }
 

@@ -909,7 +909,7 @@ go vet ./... ; go test ./pkg/... ; go build .
 npm --prefix frontend/web install ; npm --prefix frontend/web run build
 ```
 
-**离线改写断言**（`test/scripts/anubis-rewrite-test.lua`，用 `fixtures/anubis-page.html`）——**已实现并在真机容器内 `luajit` 跑绿：68 checks / 0 failed**：
+**离线改写断言**（`test/scripts/anubis-rewrite-test.lua`，用 `fixtures/anubis-page.html`）——**已实现并在真机容器内 `luajit` 跑绿：82 checks / 0 failed：初版 68 条 + I-21 限流新增 14 条，见报告 §6.13.5**：
 - `native`：输出中四个 `templ.JSONScript`（`anubis_challenge`/`anubis_version`/`anubis_base_prefix`/`anubis_public_url`）**全在**；`<head>` 内 `<title>` 个数 = 1 且已替换；**`main.mjs` 引用未丢（原稿误写 `bench.mjs`，见 §6.6 纠正）**；`<h1 id="title">` 仍在（JS 锚点不可删）；用户 css 在 Anubis 内联 style 之后；输出长度单调增（“只插入不删除”契约）。
 - `custom`：`{{ANUBIS_HEAD}}`/`{{ANUBIS_BODY}}` 被替掉（输出不含字面占位符）；head 内层长度 > 0；`{{TITLE}}`/`{{REDIR}}`/`{{HOST}}` 已替换；模板里的 `%` 逐字保留（证明走 plain 替换而非 gsub 模式）。
 - 必需占位符：缺 `{{ANUBIS_HEAD}}` / 只缺 `{{ANUBIS_BODY}}` / 空模板 → 均返回 `nil, err`（§6.6 第 8 步补强）。
@@ -1016,21 +1016,39 @@ D:\java\Git\usr\bin\ssh.exe -o StrictHostKeyChecking=no root@123.57.29.141 "tr -
    实测到的签发那一半已写进两份 README 与 `docs/anubis-runbook.md` §6.1，而 §14.6 讲的是另一件事
    （改难度/算法会让已持 pass 的客户端重解）。**待补**：低端设备的解题 wall time（需 I-23 的
    求解器或真机计时），UI 推荐上限应由它而不是服务端容量决定。
-3. **`enforce` 相对 `off` 的上界代价：QPS 约 -19%、P95 +24%、CPU +33%**。这是**上界**，因为没采到
-   “已持 pass Cookie”的腿；且这三行来自 `d=30` 轮，**那一轮的实测噪声地板就有 9.6%**，所以只当
-   数量级看。
+3. **`enforce` 的代价：真实数字看“已持 pass Cookie”那条腿，而不是 307 那条**。用例 29 三腿同轮
+   `-c 100 -d 30`（`test/artifacts/l2_c29_releg.txt`）：腿 A（enforce + 无 Cookie）QPS 240.6 /
+   P95 808.4，腿 B（enforce + 有效 pass）QPS **175.0** / P95 **1006.3**，腿 C（`off`）QPS 258.5 /
+   P95 732.5 ⇒ **B 对 C：QPS -32.3% / P95 +37.4% / avg +36.7% / 按请求归一化 CPU +14.1%**。
+   ~~旧版本写的“约 -19% / +24% / +33%，且是上界”已作废~~：它拿腿 A 算，而稳态下绝大多数请求
+   都持 pass；而且当时缺的腿现在已采到（I-23 已修）。轮内分辨率约 2~3%，30%+ 远在噪声之上。
 
 **引用约束（必须随数字一起传递）**：同工况跨轮能差 7%（同轮内分辨率约 2~3%）。所以上表的
 **腿间排序可信，绝对百分比不可信**；“改写层成本 = 6.3%”这类写法不得引用。
 
-**两个被数据挖出来的设计问题**（它们不在用例集里，所以不会让任何一条用例变红）：
+**被数据挖出来的几个问题**（它们不在用例集里，所以不会让任何一条用例变红）：
 
 - **I-21**：`/.om-challenge/` 为了防递归而绕开整套 WAF ⇒ 挑战入口**零限流**。它恰是 `enforce` 下
   唯一不需任何凭据就能访问、且每发都要 Anubis 签新 nonce 的公开入口（成本不对称的放大器）。
-  建议：在 `challenge_page.lua` 开头加按 IP 独立计数，超阈回 **429 + `Retry-After`**（不是 `block`）。
-- **I-22**：Anubis 的 pass JWT 同时绑 `User-Agent` 与 `X-Real-IP`（实测：UA 不动、只换源 IP 仍 307）
-  ⇒ 移动网络切网、CGNAT 出口漂移、IPv6 临时地址重写都会让用户反复重解。用例 29 的 passing 腿
-  也因此在本轮工具下**结构性不可测**（I-23），需压测端自带 PoW 求解器。
+  **本轮已按建议实施**（`nginx/conf/nginx.conf` 新增 `challenge_rl` 共享内存字典 +
+  `nginx/lua/om_challenge_page.lua` 的按源 IP 计数）：入口自带 **30 次/10 秒**，超限直回
+  **429 + `Retry-After`** + `x-om-challenge: rate-limited`，事件以 `rule=challenge-rl` 入同一条
+  `waf_events.log`。不用 `waf.block()`：`silent_close` 对真浏览器完全不可读，而且会把正常用户
+  永久锁在门外。验收腿：`test/scripts/anubis-l2-rl429.sh`（8 条断言，专属源 IP）；端到端待新镜像。
+- **I-22**（绑 UA 那一半已被推翻）：pass JWT **只绑 `X-Real-IP`**，与 `User-Agent` 无关。上游
+  `cmd/anubis/main.go:92` 的 `--jwt-restriction-header` 默认就是 `X-Real-IP` 且本项目未覆盖，
+  `lib/anubis.go:767` 写入的是 `sha256(解题源 IP)`（metadata 里那个 UA 只用于 Referer 归因）。
+  单变量矩阵实测：同 IP + 换 UA = `200`，换 IP + 同 UA = `307`。⇒ 文档一律按“换 IP 就重解”写，
+  不要再写“UA 变了也重解”；但“换网/CGNAT 漂移会重解”仍然成立。
+- **I-23**（已修）：用例 29 的 passing 腿并不是“结构性不可测”，而是当时工装同踩两个缺陷
+  （`curl` cookie jar 碰上 `--cookie-dynamic-domain=true` 的 `Domain=boyu.site` 全丢 + 用 `sh`
+  跑了依赖 `$RANDOM` 的 bash 脚本）。现已有 `test/scripts/anubis-l2-pow.py`（仅标准库、自拼
+  `Cookie` 头、自带 PoW 求解、输出头带 `anubis --version`）采到真值。教训凝为 **I-26**：
+  四个“不报错、只把结论变成假的”工装缺陷。
+- **I-27**（流程，本轮现网实发）：切档腿各自把“进腿前的工况”当基线硬编码进复位分支，
+  于是 `anubis-l2-perf29.sh` 把上一取证窗口的临时 `enforce` 当成基线写了回去，现网在无人打算的
+  `enforce` 下待了近 20 分钟而文档已先写了“已复位”（报告 §6.13.2）。约束：复位目标只能来自
+  `BEFORE` 快照，且“已复位”必须靠三处独立回读而不是脚本自己声称。
 
 **另有一条 API 契约不一致**（取证工装亲手踩到）：**I-24** —— 项目“写接口成功返 JSON 字符串
 `"OK"`”的约定在 anubis 端点上不统一：`pkg/web/anubis.go` 里只有 `setAnubisConfig`（L229）守它，
@@ -1106,8 +1124,8 @@ D:\java\Git\usr\bin\ssh.exe -o StrictHostKeyChecking=no root@123.57.29.141 "tr -
 8. **挑战页定制与 Anubis 版本耦合**：`native`/`custom` 都依赖“挑战数据内联在 `<head>`”这一实现细节（`web/index_templ.go`）。Anubis 升版必须重跑 §12 的用例 12/13；即使回归失败，第 8 步“异常则原样输出”也只能保证页面可用，**不能保证定制样式仍在**（静默降级为官方页 + error.log 一条 WARN）。
 9. **只定制挑战页，不定制 DENY/错误页**：拒绝场景走项目既有拦截页；Anubis 自带的 `/~error` 类页面在 subrequest 模式下不在链路上，v1 不提供其模板。
 10. **实时生效的精度边界**：“实时”指≤ `page_cache_ttl`（默认 1s），不是零延迟；且仅覆盖“已部署、已启用人机验证”的站点，远端引擎节点的挑战页 v1 不同步（与 §14.1 同理）。assets 无上传 UI，需挂卷或 `docker cp`。
-11. **挑战入口自身不受限流保护**（L2 实测发现，对应改进计划 I-21）：`/.om-challenge/` 为了防止“挑战页自己再触发一次人机验证”的死循环，刻意不 include `waf_access.conf`；代价是抗 CC、IP 黑名单、地域、URL 特征规则**全部不覆盖这个入口**（实测：同一源 IP 对其发 14448 次/60.2s，`cc-1.lua` 事件 0 条）。运维侧临时缓解：在边缘（云安全组 / 上层 nginx）对 `/.om-challenge/` 单独限速；根因修法见 I-21（独立计数 + 429）。
-12. **pass 凭据绑 UA 与源 IP**（对应 I-22）：Anubis 的 pass JWT 带 `restrictions`，挑战 JSON 的 `challenge.metadata` 写入 `User-Agent` 与 `X-Real-IP`。实测：UA 完全不动、只换源 IP 仍返 307。因此手机在 4G/WiFi 切换、运营商 CGNAT 出口漂移、IPv6 临时地址重写都会让用户重新解题；自动化与压测也不能复用浏览器解出的 Cookie。这是上游的安全语义（阻止凭据被盗用），**默认不关**；移动端流量重的站点建议 `observe` 而不是无条件 `enforce`。
+11. **挑战入口不过 WAF 规则，但自带专属限流**（L2 实测发现，对应改进计划 I-21，本轮已实施）：`/.om-challenge/` 为了防止“挑战页自己再触发一次人机验证”的死循环，刻意不 include `waf_access.conf`；代价是抗 CC、IP 黑名单、地域、URL 特征规则**全部不覆盖这个入口**（实测：同一源 IP 对其发 14448 次/60.2s，`cc-1.lua` 事件 0 条）。作为补偿，入口现在自带**按源 IP 30 次/10 秒**的独立计数（`lua_shared_dict challenge_rl`），超限回 **429 + `Retry-After`**，窗口过后自动恢复（不是封禁）。阈值目前是靠量级选定的（正常用户一次进站只拉 1~2 张页，而未限流时单 IP 能到 240 次/秒）—— **调紧前先看 `rule=challenge-rl` 的真实命中分布**，否则会变成“攻击者刷挑战页 → 真实用户拿不到挑战页”的拒绝服务。边缘限速（云安全组）仍可叠加作为纵深。
+12. **pass 凭据只绑源 IP**（对应 I-22，绑 UA 那一半已被实测推翻）：Anubis 的 pass JWT 带 `restrictions`，而 `cmd/anubis/main.go:92` 的 `--jwt-restriction-header` 默认就是 `X-Real-IP`（本项目未覆盖），`lib/anubis.go:767` 写入的是 `sha256(源 IP)`；挑战 JSON 的 `metadata` 里虽然也有 `User-Agent`，但它只用于 Referer 归因（`lib/anubis.go:784`）。单变量矩阵实测：同 IP + 换 UA = `200`，换 IP + 同 UA = `307`。因此受影响的面仍然真实：手机在 4G/WiFi 切换、运营商 CGNAT 出口漂移、IPv6 临时地址重写都会让用户重新解题；自动化与压测也不能复用浏览器解出的 Cookie（而且因为 `--cookie-dynamic-domain=true`，连 `curl --cookie-jar` 都拿不住）。这是上游的安全语义（阻止凭据被盗用），**默认不关**；移动端流量重的站点建议 `observe` 而不是无条件 `enforce`。
 
 ---
 
@@ -1132,7 +1150,7 @@ docs/
 > 实施回写：本文件不是上游计划文件的只读副本——**以仓库内本文件为准**。已回写的实测结论包括
 > §6.6（`main.mjs` 与 `title` 语义、缺占位符前置校验）、§6.6 gzip 段（G1b 定案与 `ffi.load("z")` 事实）、
 > §9.1（release 资产名与目录结构、最终采用 b)+c) 而非 a)+c)）、§12.0（脚本已全部落盘）、
-> §12.2（当时的 G1b 三项输出与离线断言 68/0；该节原先下的「G1 = BLOCKED」结论已由下方 L2 段解除）。
+> §12.2（当时的 G1b 三项输出与离线断言当时 68/0（I-21 后扩展为 82/0）；该节原先下的「G1 = BLOCKED」结论已由下方 L2 段解除）。
 >
 > L2 现网复验后又补三条，它们都是**方案原稿推错、只能从真机逼出来**的：
 > ① gzip 主方案被推翻，真正在解压的是 Lua FFI zlib（§6.6 已就地纠正）；
@@ -1191,7 +1209,7 @@ docs/
 | 运维手册 | `docs/anubis-runbook.md` | **已产出**（P4：状态页字段、上线路径、回滚、错误码、keep-last-good、排障） |
 | 测试规范 | `test/anubis-test-spec.md` | **已落盘**（环境矩阵 / 门禁 G1 / L0–L1 清单 / 29 条 L2 用例 / 报告与改进计划格式） |
 | 测试脚本 | `test/scripts/anubis-*.{sh,py,lua}` + `test/fixtures/anubis-page.html` | **已全部落盘**（P4）：env-check / run-g1 / setup / verify / page-verify / teardown / rewrite-test.lua / config-audit.py + 基线 fixture；实测过程中还长出 `anubis-l2-*` 取证/回归套件（§5 只点名其中 19 项主力工装，**不是完整清单**：磁盘实测 57 个 `anubis-*` / 目录共 60 个文件，全量以 `ls test/scripts/` 为准） |
-| 本地结果 | `test/anubis-local-result.md` | **已产出**（L0 全绿 97 PASS/0 FAIL + G1b 原始输出 + 68/0 离线断言 + 偏差清单；§九 补上性能用例的本地视角与作废判据） |
+| 本地结果 | `test/anubis-local-result.md` | **已产出**（L0 全绿 97 PASS/0 FAIL + G1b 原始输出 + 82/0 离线断言 + 偏差清单；§九 补上性能用例的本地视角与作废判据） |
 | **测试报告** | `test/anubis-test-report.md` | 已产出（固定结构见 §12.4）；**L2 已全部执行**：observe / enforce / D 组专项 / 用例 19 / 性能 27–29 均已回填实测值（§6.1、§6.7、§6.9、§6.10、§6.11），早先被推翻的冒烟值已在 §6.10.1 显式作废；用例 7b 的挑战页实拍图已补做归档（§6.7） |
 | **改进计划** | `test/anubis-improvement.md` | 已产出（分级规则见 §12.4）；P0/P1 本轮已关，P3 调参项**有意不在无数据时改默认值**；L2 又长出 I-19~I-25 与 T-6（含证据归档、测试工装、API 契约不一致三类流程缺陷，以及一条同族硬编码未收敛） |
 | 代码 | §十一 表内文件 | **P0→P4 全部落地**。证据口径见 runbook §十一：`GOOS=linux GOARCH=amd64` 下 `go vet ./...` 与 `go build ./...` 均 exit 0；单测**不是**在开发机跑的（工具链已退化成 `windows/386`，而 `modernc.org/sqlite` 不支持 386，原生 `go test` 根本编译不过），而是交叉编译成测试二进制拿到靶机实跑：**97 PASS / 0 FAIL / 0 BROKEN** |

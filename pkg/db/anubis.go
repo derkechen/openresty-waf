@@ -19,22 +19,22 @@ import (
 // 而非在模板里写死端口。
 type AnubisConfig struct {
 	Model
-	Enabled  bool   `json:"enabled"`  // 是否由 OM 托管启动进程
-	Managed  string `gorm:"type:varchar(16);default:managed" json:"managed"` // managed|external|disabled
-	Binary   string `gorm:"type:varchar(256)" json:"binary"`                 // 默认 /opt/om/bin/anubis
-	Bind     string `gorm:"type:varchar(64)" json:"bind"`                    // 默认 127.0.0.1:8923
-	MetricsBind string `gorm:"type:varchar(64)" json:"metrics_bind"`         // 默认 127.0.0.1:9091,避免与 OM 冲突
-	PolicyPreset    string `gorm:"type:varchar(16);default:minimal" json:"policy_preset"` // minimal|default
-	DefaultDifficulty int  `json:"default_difficulty"`  // 默认 4(Anubis 官方默认)
-	DefaultAlgorithm  string `gorm:"type:varchar(16)" json:"default_algorithm"` // 默认 fast
+	Enabled           bool   `json:"enabled"`                                               // 是否由 OM 托管启动进程
+	Managed           string `gorm:"type:varchar(16);default:managed" json:"managed"`       // managed|external|disabled
+	Binary            string `gorm:"type:varchar(256)" json:"binary"`                       // 默认 /opt/om/bin/anubis
+	Bind              string `gorm:"type:varchar(64)" json:"bind"`                          // 默认 127.0.0.1:8923
+	MetricsBind       string `gorm:"type:varchar(64)" json:"metrics_bind"`                  // 默认 127.0.0.1:9091,避免与 OM 冲突
+	PolicyPreset      string `gorm:"type:varchar(16);default:minimal" json:"policy_preset"` // minimal|default
+	DefaultDifficulty int    `json:"default_difficulty"`                                    // 默认 4(Anubis 官方默认)
+	DefaultAlgorithm  string `gorm:"type:varchar(16)" json:"default_algorithm"`             // 默认 fast
 
 	CookieExpiration string `gorm:"type:varchar(16)" json:"cookie_expiration"` // 默认 168h(Go duration)
 	CookieSecure     bool   `json:"cookie_secure"`                             // 默认 true
 	CookieSameSite   string `gorm:"type:varchar(16)" json:"cookie_same_site"`  // None|Lax|Strict|Default,默认 None
 	CookieHttpOnly   bool   `json:"cookie_http_only"`                          // 默认 false(挑战页 JS 需要)
 
-	RequireHttps bool `json:"require_https"` // 默认 true:非 HTTPS 不下发挑战,防无限循环
-	FailOpen     bool `json:"fail_open"`     // 默认 true:Anubis 不可达时放行
+	RequireHttps bool   `json:"require_https"`                     // 默认 true:非 HTTPS 不下发挑战,防无限循环
+	FailOpen     bool   `json:"fail_open"`                         // 默认 true:Anubis 不可达时放行
 	LogLevel     string `gorm:"type:varchar(16)" json:"log_level"` // 默认 INFO
 	KeyPath      string `gorm:"type:varchar(256)" json:"key_path"` // 默认 <DataDir>anubis_ed25519.hex
 
@@ -142,8 +142,8 @@ func (t *AnubisConfig) applyDefaults() {
 // 因此误删文件、容器重建、甚至换机器都能由 pkg/waf.SyncPages() 完整还原。
 type WafChallengePage struct {
 	Model
-	SiteId  uint   `gorm:"uniqueIndex:idx_page_site" json:"site_id"` // 0 = 全局默认页
-	Enabled bool   `json:"enabled"`                    // false = 该站点不定制,回落全局页
+	SiteId  uint   `gorm:"uniqueIndex:idx_page_site" json:"site_id"`    // 0 = 全局默认页
+	Enabled bool   `json:"enabled"`                                     // false = 该站点不定制,回落全局页
 	Mode    string `gorm:"type:varchar(16);default:native" json:"mode"` // native|custom
 
 	// native 模式字段:只在 Anubis 官方页上叠加,不删除任何原有节点。

@@ -223,11 +223,11 @@ func TestRenderAnubisPolicyQuote(t *testing.T) {
 	specs := []challengeSpec{{
 		SiteId: 11,
 		// 故意混入引号、反斜杠与换行。
-		Domains:   []string{`we"ird.com`, `back\slash.com`, "multi\nline.com", ".wild.com"},
-		Mode:      "enforce",
+		Domains:    []string{`we"ird.com`, `back\slash.com`, "multi\nline.com", ".wild.com"},
+		Mode:       "enforce",
 		Difficulty: 4,
-		Algorithm: "fast",
-		ExemptUA:  []string{`bad"ua`},
+		Algorithm:  "fast",
+		ExemptUA:   []string{`bad"ua`},
 	}}
 	yaml := string(renderAnubisPolicy(specs, anubisAcfg()))
 

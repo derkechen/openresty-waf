@@ -352,11 +352,11 @@ func TestChallengePagePathAndKey(t *testing.T) {
 // 一个引号就能让 index.lua 语法错误 → 整层定制静默回退为官方页。
 func TestLuaQuoteSafety(t *testing.T) {
 	cases := map[string]string{
-		`plain`:         `"plain"`,
-		`say "hi"`:      `"say \"hi\""`,
-		"tab\there":     `"tab\there"`,
-		"line1\nline2":  `"line1\nline2"`,
-		`back\slash`:    `"back\\slash"`,
+		`plain`:        `"plain"`,
+		`say "hi"`:     `"say \"hi\""`,
+		"tab\there":    `"tab\there"`,
+		"line1\nline2": `"line1\nline2"`,
+		`back\slash`:   `"back\\slash"`,
 	}
 	for in, want := range cases {
 		if got := luaQuote(in); got != want {

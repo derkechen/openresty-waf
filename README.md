@@ -228,22 +228,24 @@ page** — this project treats "shown in the UI but has no effect" as a defect.
   server-side capacity; it only costs your visitors time. `argon2id` is a different story —
   noticeably CPU-hungry and glacially slow outside amd64/arm64. **Above 6 is not recommended for
   low-end clients.**
-- **Mobile visitors may be challenged repeatedly**: Anubis binds its pass credential to both the
-  `User-Agent` *and* the client IP (upstream anti-theft semantics, not switchable here). Switching
+- **Mobile visitors may be challenged repeatedly**: Anubis binds its pass credential to the client
+  IP (taken from `X-Real-IP` by default — upstream anti-credential-theft semantics). Switching
   between 4G and Wi-Fi, a carrier NAT egress change, or IPv6 temporary-address rotation all invalidate
-  it, so the visitor solves another PoW. **Sites with heavy mobile traffic should run `observe` rather
-  than `enforce`.** Measured: keeping the browser's exact UA but changing only the source IP still
-  returns `307`.
-- **The challenge endpoint itself is not rate-limited**: `/.om-challenge/` deliberately skips the WAF
+  it, so the visitor solves another PoW. A changed User-Agent does **not** (measured on the target
+  box). **Sites with heavy mobile traffic should run `observe` rather than `enforce`.** Measured:
+  keeping the browser's exact UA but changing only the source IP still returns `307`.
+- **The challenge endpoint has its own rate limit**: `/.om-challenge/` deliberately skips the WAF
   rule chain so a challenge page can never trigger another challenge (infinite loop). The trade-off is
-  that anti-CC, IP blocklists and geo rules do **not** cover it either. If you have an edge layer
-  (cloud security group, fronting nginx), rate-limit `/.om-challenge/` there; tracked as I-21.
+  that anti-CC, IP blocklists and geo rules do **not** cover it either. As compensation the entry
+  enforces **30 challenge issuances per 10 s per IP** and answers above that with `429 + Retry-After`
+  (not a ban — it recovers once the window passes). If you have an outer edge layer, you can still
+  rate-limit `/.om-challenge/` there.
 - **Changing a policy restarts the Anubis process** (it has no hot reload). Because the ED25519 key
   persists in the `om_data` volume, **the restart itself does not invalidate passes**; changing
   *difficulty* or *algorithm* does, though — they feed the policy hash, so clients holding a pass must
   solve again. In-flight, unsolved challenges fail on any restart, and a refresh resolves them.
   This is the same cost as the mobile caveat above, just from the other side: there the credential
-  breaks when UA/IP change, here it breaks when the policy hash changes.
+  breaks when the client IP changes, here it breaks when the policy hash changes.
 - **Local engine only**: remote protection nodes do not get `human-*.lua` (a v1 limit — otherwise they
   would all silently fail-open because Anubis is unreachable from there).
 - **A missing engine binary never blocks the image build**: if upstream assets cannot be fetched the

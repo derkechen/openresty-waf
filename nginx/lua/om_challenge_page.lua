@@ -47,6 +47,102 @@ local function warn_once(tag, msg)
 end
 
 -- ============================================================================
+-- 挑战入口自身的按 IP 限流(I-21)
+--
+-- 为什么需要:这个 location 刻意不 include waf_access.conf —— 包上的话,挑战页自己
+-- 会再触发一次人机验证而死循环。代价是它连带绕开了抗 CC / IP 黑名单 / 地域 / URL 特征
+-- 所有规则。现网实测:同一源 IP 对 /index.html 发 60 次/60s 会产生 1254 条 CC 事件,
+-- 而对 /.om-challenge/ 发 14448 次/60.2s(≈240 次/秒)事件表里 **0 条** —— 而它恰好是
+-- enforce 下唯一不需任何凭据就能访问、且每发都要让 Anubis 签一个新 nonce 的公开入口。
+--
+-- 三个细节都是上面改进项里写死的:只统计「确实会签发一张挑战」的入口请求(不统计
+-- /.om-challenge/ 下的子路径,否则一张页会自己把自己打死);超限回 **429 + Retry-After**
+-- 而不是走 waf.block() —— block 会 silent_close,对真浏览器完全不可读且把正常用户永久
+-- 锁在门外,而 429 是「稍后再试」,浏览器会自己重试。
+--
+-- 阈值取 30 次/10 秒(≈ sustained 3 次/秒):正常用户一次进站只拉 1~2 张挑战页(解完就
+-- 拿 pass),同时间开十几个标签页也远碰不到这个量;而实测未限流时单 IP 能到 240 次/秒。
+-- 依据与流程见 test/anubis-improvement.md 的 I-21(方案 B);首次上线建议先在日志里
+-- 看 24 小时的命中分布再调这里,而不是直接改成紧阈值。
+-- 注意这里是**先读后加**而非原子 swap,瞬时有小幅超额 —— 在 30x 余量下无关紧要,
+-- 换来的是「只拦截不拖慢」:未超阈路径上多一次 dict:get,WAF 主链路零开销。
+-- ============================================================================
+
+local RL_DICT   = "challenge_rl"
+local RL_WINDOW = 10      -- 秒
+local RL_MAX    = 30      -- 窗口内最多签发多少张挑战
+
+local function rl_dict()
+    local d = ngx.shared[RL_DICT]
+    if not d then
+        -- 字典没声明(自定义 nginx.conf 的分支)时必须是「不限流」而不是「报错」。
+        warn_once("rl", "shared dict " .. RL_DICT .. " missing, rate limit disabled")
+    end
+    return d
+end
+
+-- 只把「入口本身」算作一次签发。写成接受 uri 参数的纯函数,是为了让拦截与计数共用
+-- 同一个谓词、且能离线断言(它读的是 ngx.var.uri,不传进来的话就只能靠端到端一条腿)。
+-- 两者一旦不同步就会得到「拦了自己不数的那类请求」;而把子路径也算进来,
+-- 一张页自己就能把自己打死。
+local function is_challenge_entry(uri)
+    local u = uri or ""
+    return u == SELF_PREFIX or u == SELF_PREFIX:sub(1, #SELF_PREFIX - 1)
+end
+
+-- 只读检查。返回 blocked, retry_after(秒), 当前计数。
+local function rl_check(d, ip)
+    local n = d:get("c-" .. ip)
+    if not n or n < RL_MAX then return false end
+    -- 计数键的 TTL 只能设不能读(shared dict 没有 ttl 访问器),所以窗口终点单独存一份。
+    -- 它被淘汰了就退回整窗,宁可多等 10s 也不要给个 0 让客户端立刻重试。
+    local exp = d:get("x-" .. ip)
+    if not exp then return true, RL_WINDOW, n end
+    local ra = math.ceil(exp - ngx.now())
+    return true, (ra > 0 and ra or 1), n
+end
+
+-- 确实要签发一张挑战时才 +1(拦下来的请求不计数,否则封禁会自我延续)。
+local function rl_record(d, ip)
+    local n, err = d:incr("c-" .. ip, 1, 0, RL_WINDOW)
+    if n == 1 and not err then
+        d:set("x-" .. ip, ngx.now() + RL_WINDOW, RL_WINDOW + 1)
+    end
+end
+
+-- 事件写回 waf 的同一条通道(schema 由 waf.lua 单点维护)。但挑战 location 没跑过
+-- waf.run(),ctx 里的 ip/uri/host/method 还是**上一个请求**的,而且单请求一次写闸门
+-- 会停在上次的 true。所以必须先把这四个字段换成本请求的并打开闸门,否则事件要么
+-- 记到别人头上,要么整条被吞。
+local function rl_event(count, retry_after)
+    local ok, waf_mod = pcall(require, "waf")
+    if not ok or not waf_mod or not waf_mod.ctx then return end
+    local c = waf_mod.ctx
+    c.ip = ngx.var.remote_addr or ""
+    c.host = ngx.var.host or ""
+    c.uri = ngx.var.uri or ""
+    c.method = ngx.var.request_method or ""
+    c._current_source = "challenge-rl"
+    c._event_written = false
+    pcall(function()
+        waf_mod.log_event("rate_limit#" .. tostring(count) .. "#ra" .. tostring(retry_after), "challenge")
+    end)
+end
+
+local function rl_reject(retry_after)
+    -- 不设这一行就是 200:ngx.print 不会自己改状态码,而「看起来能打开但其实是限流」
+    -- 是最难从客户端分辨的一类 bug。
+    ngx.status = 429
+    ngx.header["Retry-After"]   = tostring(retry_after)
+    ngx.header["Content-Type"]  = "text/plain; charset=utf-8"
+    ngx.header["Cache-Control"] = "no-store"
+    -- 给机检留一个不需要解析 body 的谓词(与改写层的 x-om-challenge: rewritten 同族)。
+    ngx.header["X-Om-Challenge"] = "rate-limited"
+    -- 故意不给 HTML:这发是容量保护,不该再触发一次模板拼接/gunzip —— 那正是我们要防的成本。
+    return ngx.print("too many challenges, retry in " .. retry_after .. "s\n")
+end
+
+-- ============================================================================
 -- gzip:改写需要明文,但 Anubis 只在 Accept-Encoding 含 gzip 时才不随机 DENY。
 --
 -- 门禁 G1 实测:镜像含 --with-http_gunzip_module,/usr/lib/libz.so.1 可被 ffi.load。
@@ -480,6 +576,21 @@ local function already_passed(redir)
 end
 
 function _M.main()
+    -- I-21 的入口闸门。它必须落在任何 capture **之前**:一次 PAGE_UPSTREAM 抓取就是
+    -- 一次 Anubis 签发 + 一次读盘改写,而那正是这里要保护的两种成本。
+    local rl_d, rl_ip
+    if is_challenge_entry(ngx.var.uri) then
+        rl_ip = ngx.var.remote_addr or ""
+        rl_d = rl_dict()
+    end
+    if rl_d then
+        local blocked, ra, n = rl_check(rl_d, rl_ip)
+        if blocked then
+            rl_event(n, ra)
+            return rl_reject(ra)
+        end
+    end
+
     local raw_redir = ngx.var.arg_redir or ""
     local redir = ""
     if raw_redir ~= "" then
@@ -528,6 +639,8 @@ function _M.main()
         warn_once("status", "unrewritable upstream status=" .. st)
         return passthrough(res)
     end
+    -- 到这里才计数:DENY(403)、空体、重定向都不算「签发了一张挑战」。
+    if rl_d then rl_record(rl_d, rl_ip) end
 
     local body = res.body
     if is_gzip(body) then
@@ -591,5 +704,12 @@ _M.extract_title     = extract_title
 _M.same_origin       = same_origin
 _M.path_of           = path_of
 _M.is_gzip           = is_gzip
+-- I-21 限流的三个纯逻辑点。rl_check/rl_record 只依赖传进来的 dict,所以离线测试
+-- 可以传一个假字典(get/incr/set)把窗口与 Retry-After 算术钉住 —— 不必真起 nginx。
+_M.is_challenge_entry = is_challenge_entry
+_M.rl_check           = rl_check
+_M.rl_record          = rl_record
+_M.RL_MAX             = RL_MAX
+_M.RL_WINDOW          = RL_WINDOW
 
 return _M
