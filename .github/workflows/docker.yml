@@ -25,6 +25,11 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          # 关键: nginx/geoip.mmdb 走 Git LFS(.gitattributes 标记)。不写 lfs:true,
+          # checkout 只会留下 133 字节指针文本,Dockerfile 的 COPY nginx 把指针烤进镜像,
+          # 运行期 mmdb.load_database 解析失败 -> GeoIP(需求 1 省/市)恒为空。必须物化 LFS。
+          lfs: true
 
       # 语法门禁:CI 之前从不加载下发的 lua,保留字/语法错误(如 cond.not 用 Lua 关键字做点号字段)
       # 能一路进镜像并在运行期让 access_by_lua 整站 500。这里用 luajit 把每份 lua 编译成字节码,

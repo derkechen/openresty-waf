@@ -51,6 +51,11 @@ coverage.html
 go.work
 go.work.sum
 vendor/
+# 例外: nginx/lua/vendor/ 是数据面 Lua 依赖目录(如 GeoIP 的 mmdb.lua FFI 绑定),
+# 必须随镜像分发,不能按 Go vendoring 规则忽略掉。先放行目录本身再放行内容,
+# 否则 git 不会下探被忽略的目录(同 /docs/ 的历史坑)。
+!nginx/lua/vendor/
+!nginx/lua/vendor/*
 
 # ---------------------------------------------------------------------------
 # 前端 (frontend/web: Vue 3 + Vite)

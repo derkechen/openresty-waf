@@ -16,8 +16,26 @@ local ngx_WARN = ngx.WARN
 
 local cjson_ok, cjson = pcall(require, "cjson.safe")
 -- 复用 anubis 的 ip_in_cidr(IPv4/IPv6/CIDR 匹配)。缺失时退化为仅精确匹配。
-local cidr_ok, anubis = pcall(require, "anubis")
-local ip_in_cidr = cidr_ok and anubis and anubis.ip_in_cidr or nil
+-- 关键:必须"惰性"require,绝不能在模块顶层 require("anubis")。因为 waf.lua 在自身
+-- 顶层 require("ip_list"),而 anubis.lua 顶层又 require("waf");若在 ip_list 顶层就
+-- require anubis,会在 waf 尚未加载完时形成 waf→ip_list→anubis→waf 的 require 环。
+-- 即便用 pcall 吞掉错误,LuaJIT 仍会把 package.loaded["anubis"] 永久留在"加载失败"
+-- 哨兵态,导致人机验证规则 human-<site>.lua 后续 require("anubis") 全部报
+-- "loop or previous error" → 正常请求 500。放到 match 首次执行时(请求阶段,waf
+-- 已加载完)再解析,即可彻底避开该环,且仍能复用 anubis.ip_in_cidr。
+local ip_in_cidr_cache -- nil=未解析,false=本环境不可用,函数=可用
+local function get_ip_in_cidr()
+    if ip_in_cidr_cache ~= nil then
+        return ip_in_cidr_cache or nil
+    end
+    local ok, anubis = pcall(require, "anubis")
+    if ok and anubis and anubis.ip_in_cidr then
+        ip_in_cidr_cache = anubis.ip_in_cidr
+    else
+        ip_in_cidr_cache = false
+    end
+    return ip_in_cidr_cache or nil
+end
 
 local IP_LIST_PATH = "/opt/om/nginx/lua/ip_list.json"
 
@@ -100,9 +118,12 @@ end
 
 local function match_set(ip, exact, cidrs)
     if exact[ip] then return true end
-    if ip_in_cidr and #cidrs > 0 then
-        for i = 1, #cidrs do
-            if ip_in_cidr(ip, cidrs[i]) then return true end
+    if #cidrs > 0 then
+        local ip_in_cidr = get_ip_in_cidr()
+        if ip_in_cidr then
+            for i = 1, #cidrs do
+                if ip_in_cidr(ip, cidrs[i]) then return true end
+            end
         end
     end
     return false
