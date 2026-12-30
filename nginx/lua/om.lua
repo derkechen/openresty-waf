@@ -28,15 +28,16 @@ end
 
 -- ip_info 为 WAF 事件日志提供一个安全的 geoip 查询入口,
 -- 避免把 geo_ip 向上暴露为全局。mmdb 未加载时返回空。
+-- 需求 1:额外返回 province、city(旧调用方取前两个返回值不受影响)。
 function _M.ip_info(ip)
     if not geo_ip or not ip or ip == "" then
-        return "", ""
+        return "", "", "", ""
     end
-    local ok, iso, country = pcall(util.ip2loc, geo_ip, ip, "zh-CN")
+    local ok, iso, country, province, city = pcall(util.ip2loc, geo_ip, ip, "zh-CN")
     if not ok then
-        return "", ""
+        return "", "", "", ""
     end
-    return iso or "", country or ""
+    return iso or "", country or "", province or "", city or ""
 end
 
 function _M.init_worker()
@@ -67,7 +68,51 @@ function _M.stats()
                 reqm[str_sub(key, 6)] = db:get(key)
             end
         end
-        local data = cjson.encode({ req = req, reqm = reqm, geo = geo, uniq = db:get("uq:" .. day) or 0 })
+        -- 需求 4:系统封禁快照。
+        --   banned ← kvdb 中 om-cc-<site>-<ip> 且 flags==2(CC 已封禁),expire 为绝对到期秒;
+        --   risk   ← ipblock 中裸 IP 拦截计数达阈值(高频风险,尚未硬封禁)。
+        local banned = {}
+        local nb = 0
+        for _, key in ipairs(keys) do
+            if str_find(key, "om-cc-", 1, true) == 1 then
+                local c, f, exp = db:get(key)
+                if f == 2 and c ~= nil then
+                    local ip = key:match("^om%-cc%-%d+%-((.+))$")
+                    if ip and ip ~= "" then
+                        nb = nb + 1
+                        banned[nb] = { ip = ip, reason = "cc", expire = exp or 0, count = c }
+                        if nb >= 500 then break end
+                    end
+                end
+            end
+        end
+
+        local RISK_THRESHOLD = 20
+        local ipb = ngx.shared.ipblock or db
+        local risk = {}
+        local rk = ipb:get_keys(0)
+        -- 裸 IP 键=waf.run 拦截计数;IPv4 为数字+点,IPv6 为十六进制+冒号。
+        -- 带前缀的键("e-<ip>" 等)含 '-'/字母,不会落入下面两个模式。
+        for _, key in ipairs(rk) do
+            local is_ip = key:match("^[%d%.]+$") ~= nil or key:match("^[%x:]+$") ~= nil
+            if is_ip then
+                local c, _, exp = ipb:get(key)
+                if type(c) == "number" and c >= RISK_THRESHOLD then
+                    risk[#risk + 1] = { ip = key, count = c, expire = exp or 0 }
+                end
+            end
+        end
+        table.sort(risk, function(a, b) return (a.count or 0) > (b.count or 0) end)
+        if #risk > 500 then
+            local trimmed = {}
+            for i = 1, 500 do trimmed[i] = risk[i] end
+            risk = trimmed
+        end
+
+        local data = cjson.encode({
+            req = req, reqm = reqm, geo = geo, uniq = db:get("uq:" .. day) or 0,
+            banned = banned, risk = risk,
+        })
         echo(data)
     else
         local c = db:get("req")
@@ -86,9 +131,10 @@ function _M.log()
     
     local db = ngx.shared.kvdb
     db:incr("req", 1, 0)
-    local m, err = ngx.re.match(ngx.localtime(), [[^\d{4}-\d{2}-\d{2}\s+(\d{2}):\d{2}:\d{2}$]], "jo")
+    -- 需求 3:小时计数键统一用 UTC 时钟(与分钟键 reqm、Go 侧拼桶一致),消除小时粒度错位。
+    local m, err = ngx.re.match(ngx.utctime(), [[^\d{4}-\d{2}-\d{2}\s+(\d{2}):\d{2}:\d{2}$]], "jo")
     if err then
-        ngx_log(ngx_err, str_format("could not match localtime: %s", err))
+        ngx_log(ngx_err, str_format("could not match utctime: %s", err))
     end
     db:incr("req:" .. m[1], 1, 0, 43200)
 

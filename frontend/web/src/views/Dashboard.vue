@@ -32,7 +32,7 @@
             <td>#{{ s.node_id }}</td>
             <td><span class="tag" :class="s.result === 'ok' ? 'ok' : 'err'">{{ s.result || 'pending' }}</span></td>
             <td class="muted">{{ (s.fingerprint || '').slice(0, 12) }}</td>
-            <td class="muted">{{ s.synced_at }}</td>
+            <td class="muted">{{ fmtTs(s.synced_at) }}</td>
             <td class="muted">{{ s.error }}</td>
           </tr>
         </tbody>
@@ -44,6 +44,7 @@
 
 <script>
 import { api } from '../api'
+import { fmtTs } from '../utils/time'
 
 export default {
   data() {
@@ -60,6 +61,7 @@ export default {
     this.loadStatus()
   },
   methods: {
+    fmtTs,
     fmt(v) {
       return typeof v === 'number' ? v.toFixed(1) : '-'
     },

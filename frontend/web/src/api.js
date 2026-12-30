@@ -124,4 +124,28 @@ export const api = {
   postureTimeseries: (range = '24h') => req('GET', '/api/v1/admin/dashboard/timeseries?range=' + encodeURIComponent(range)),
   postureTop: (range = '24h', limit = 10) => req('GET', `/api/v1/admin/dashboard/top?range=${encodeURIComponent(range)}&limit=${limit}`),
   postureLive: () => req('GET', '/api/v1/admin/dashboard/live'),
+
+  // ---- 需求 2:拦截事件独立页(只读分页查询 + 筛选候选值) ----
+  wafEvents: (params = {}) => {
+    const qs = Object.entries(params)
+      .filter(([, v]) => v !== undefined && v !== null && v !== '')
+      .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
+      .join('&')
+    return req('GET', '/api/v1/admin/waf/events' + (qs ? '?' + qs : ''))
+  },
+  wafEventFilters: () => req('GET', '/api/v1/admin/waf/events/filters'),
+
+  // ---- 需求 4:黑白名单(组 / 条目 / 系统封禁)。写操作在后端只落文件不 reload。 ----
+  getIpGroups: (type = '') => req('GET', '/api/v1/admin/waf/ip-groups' + (type ? '?type=' + encodeURIComponent(type) : '')),
+  addIpGroup: (b) => req('POST', '/api/v1/admin/waf/ip-groups', b),
+  setIpGroup: (b) => req('PUT', '/api/v1/admin/waf/ip-groups', b),
+  delIpGroups: (keys) => req('DELETE', '/api/v1/admin/waf/ip-groups', { keys }),
+
+  getIpItems: (groupId) => req('GET', '/api/v1/admin/waf/ip-items?group_id=' + encodeURIComponent(groupId || 0)),
+  addIpItem: (b) => req('POST', '/api/v1/admin/waf/ip-items', b),
+  setIpItem: (b) => req('PUT', '/api/v1/admin/waf/ip-items', b),
+  delIpItems: (keys) => req('DELETE', '/api/v1/admin/waf/ip-items', { keys }),
+
+  getIpBans: () => req('GET', '/api/v1/admin/waf/ip-bans'),
+  unbanIp: (ip) => req('POST', '/api/v1/admin/waf/ip-bans/unban', { ip }),
 }

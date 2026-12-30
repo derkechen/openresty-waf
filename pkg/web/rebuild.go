@@ -71,6 +71,10 @@ func RebuildAll() error {
 	if _, err := waf.SyncAll(); err != nil {
 		log.Warnf("rebuild waf sync: %v", err)
 	}
+	// IP 黑白名单落文件(免 reload 通道,需求 4):容器重建/换机器后靠这一步还原。
+	if err := waf.SyncIpList(); err != nil {
+		log.Warnf("rebuild ip list sync: %v", err)
+	}
 	// 挑战页单独落盘:不算指纹、不 reload、不重启 Anubis。容器重建后 pages/ 在 om_data
 	// 卷里本就不会丢,但换机器/误删时靠这一步完整还原(SQLite 是唯一真相源)。
 	if err := waf.SyncPages(); err != nil {

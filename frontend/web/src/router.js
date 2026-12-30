@@ -21,6 +21,8 @@ const routes = [
       { path: 'waf/rules', name: 'waf-rules', component: () => import('./views/waf/Rules.vue') },
       { path: 'waf/bindings', name: 'waf-bindings', component: () => import('./views/waf/Bindings.vue') },
       { path: 'waf/challenge-page', name: 'waf-challenge-page', component: () => import('./views/waf/ChallengePage.vue') },
+      { path: 'waf/events', name: 'waf-events', component: () => import('./views/waf/Events.vue') },
+      { path: 'waf/iplists', name: 'waf-iplists', component: () => import('./views/waf/IpLists.vue') },
       { path: 'security-posture', name: 'security-posture', component: () => import('./views/SecurityPosture.vue') },
     ],
   },

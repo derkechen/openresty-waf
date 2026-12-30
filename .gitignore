@@ -39,6 +39,7 @@
 *.dll
 *.so
 *.dylib
+__pycache__/
 
 # 测试与覆盖率
 *.test

@@ -23,16 +23,18 @@ import (
 // wafEventLine 是 nginx/lua/waf.lua 在拦截时写入 waf_events.log 的单行 JSON。
 // 与 Lua 侧字段一一对应;ts 为 ngx.now() 的 unix 秒(带小数)。
 type wafEventLine struct {
-	Ts      float64 `json:"ts"`
-	Ip      string  `json:"ip"`
-	Iso     string  `json:"iso"`
-	Country string  `json:"country"`
-	Host    string  `json:"host"`
-	Uri     string  `json:"uri"`
-	Method  string  `json:"method"`
-	Action  string  `json:"action"`
-	Rule    string  `json:"rule"`
-	Detail  string  `json:"detail"`
+	Ts       float64 `json:"ts"`
+	Ip       string  `json:"ip"`
+	Iso      string  `json:"iso"`
+	Country  string  `json:"country"`
+	Province string  `json:"province"`
+	City     string  `json:"city"`
+	Host     string  `json:"host"`
+	Uri      string  `json:"uri"`
+	Method   string  `json:"method"`
+	Action   string  `json:"action"`
+	Rule     string  `json:"rule"`
+	Detail   string  `json:"detail"`
 }
 
 // ingestState 记忆 tail 游标,支持进程重启与文件轮转容忍。
@@ -191,6 +193,8 @@ func parseEventLine(raw string) (db.WafEvent, bool) {
 		Ip:        l.Ip,
 		Iso:       l.Iso,
 		Country:   l.Country,
+		Province:  l.Province,
+		City:      l.City,
 		Host:      l.Host,
 		Uri:       l.Uri,
 		Method:    l.Method,
@@ -246,6 +250,13 @@ func lookupRuleMeta(source string) (name, category, level string, ok bool) {
 		// 人机验证(Anubis)。action 字段(challenge/block/observe)由 Lua 直接写入,
 		// 不在这里改写——态势页按 action 区分「下发挑战」与「直接拒绝」。
 		return "人机验证", "human", "medium", true
+	case strings.HasPrefix(base, "ip-blacklist"):
+		// 需求 4:命中用户黑名单的拦截(source 由 waf.lua 固定写 "ip-blacklist")。
+		return "IP 黑名单", "blacklist", "high", true
+	case strings.HasPrefix(base, "ip-whitelist"):
+		// 需求 4:命中用户白名单的放行审计事件(action="allow");
+		// 按关键约束 6,allow 事件已被态势聚合排除,仅入事件页供审计。
+		return "IP 白名单(放行)", "whitelist", "low", true
 	}
 	return "", "", "", false
 }

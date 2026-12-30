@@ -1,6 +1,7 @@
 package util
 
 import (
+	"bytes"
 	"crypto/x509"
 	"encoding/pem"
 	"fmt"
@@ -115,6 +116,18 @@ func GetCertInfo(cert []byte) ([]string, *time.Time, error) {
 
 func HttpGet(url string) ([]byte, error) {
 	resp, err := http.Get(url)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	return io.ReadAll(resp.Body)
+}
+
+// HttpPost 向引擎内部受控入口(如 127.0.0.1 的 /om_ipctl)POST 一段 JSON body,
+// 返回响应体。用于控制面驱动数据面做实时解封等只在本机回环可达的运维操作。
+func HttpPost(url string, body []byte) ([]byte, error) {
+	resp, err := http.Post(url, "application/json", bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}

@@ -289,6 +289,8 @@ type WafEvent struct {
 	Ip       string    `gorm:"type:varchar(64);index:idx_waf_event_ip" json:"ip"`
 	Country  string    `gorm:"type:varchar(64)" json:"country"`
 	Iso      string    `gorm:"type:varchar(8)" json:"iso"`
+	Province string    `gorm:"type:varchar(64)" json:"province"`
+	City     string    `gorm:"type:varchar(64)" json:"city"`
 	Host     string    `gorm:"type:varchar(255);index:idx_waf_event_host" json:"host"`
 	Uri      string    `gorm:"type:varchar(1024)" json:"uri"`
 	Method   string    `gorm:"type:varchar(8)" json:"method"`

@@ -54,6 +54,9 @@ local ipblock = ngx.shared.ipblock or kv
 local EVENT_LOG_PATH = "/opt/om/nginx/logs/waf_events.log"
 local cjson_ok, cjson = pcall(require, "cjson.safe")
 local om_ok, om_mod = pcall(require, "om")
+-- 需求 4:IP 黑白名单热加载模块。pcall 兜底 —— 加载失败则整个名单层跳过,
+-- 不影响既有 CC / 自定义规则 / 人机验证防护。
+local ip_list_ok, ip_list_mod = pcall(require, "ip_list")
 
 -- 惰性表:首次按 key 取值时才计算 fn(),并缓存结果。用于 headers/query/form,
 -- 让未用到这些上下文的普通请求不承担解析开销。
@@ -83,11 +86,13 @@ local function write_event(source, detail, action)
     ctx._event_written = true
     local ok, err = pcall(function()
         local ip = ctx.ip or ""
-        local iso, country = "", ""
+        local iso, country, province, city = "", "", "", ""
         if om_ok and om_mod and om_mod.ip_info then
-            iso, country = om_mod.ip_info(ip)
+            iso, country, province, city = om_mod.ip_info(ip)
             iso = iso or ""
             country = country or ""
+            province = province or ""
+            city = city or ""
         end
         local d = detail
         if type(d) == "table" then d = tostring(d[1] or "") end
@@ -100,6 +105,8 @@ local function write_event(source, detail, action)
             ip = ip,
             iso = iso,
             country = country,
+            province = province,
+            city = city,
             host = ctx.host or "",
             uri = u,
             method = ctx.method or "",
@@ -577,6 +584,21 @@ function _M.run()
     ctx.form = lazy(build_form)
 
     _G.waf = ctx
+
+    -- 需求 4:黑白名单前置判定(遍历规则之前)。
+    --   white → 写一条 allow 审计事件后直接放行,跳过 CC / 自定义规则 / 人机验证;
+    --   black → 写拦截事件后直接 block。
+    -- write_event 已按 ctx._event_written 保证单请求只写一次,不会与后续动作重复。
+    if ip_list_ok and ip_list_mod and ip_list_mod.match then
+        local verdict = ip_list_mod.match(ctx.ip)
+        if verdict == "white" then
+            write_event("ip-whitelist", "whitelist-allow", "allow")
+            return
+        elseif verdict == "black" then
+            write_event("ip-blacklist", "blacklist", "block")
+            return ctx.block(false)
+        end
+    end
 
     for i = 1, #rules do
         local r = rules[i]

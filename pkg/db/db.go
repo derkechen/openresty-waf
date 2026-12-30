@@ -42,7 +42,7 @@ func InitDB(driver, dsn string) error {
 
 	err = Db.AutoMigrate(&User{}, &Site{}, &Cert{}, &Upstream{},
 		&WafNode{}, &WafPolicy{}, &WafSiteBinding{}, &WafRule{}, &WafPolicyRule{}, &WafSyncState{}, &WafEvent{},
-		&AnubisConfig{}, &WafChallengePage{})
+		&AnubisConfig{}, &WafChallengePage{}, &IpListGroup{}, &IpListItem{})
 	if err != nil {
 		return err
 	}

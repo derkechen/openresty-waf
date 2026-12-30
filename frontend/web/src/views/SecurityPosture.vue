@@ -28,7 +28,7 @@
         <div class="val">{{ fmt(summary.block_total) }}</div>
       </div>
       <div class="kpi">
-        <div class="lbl">独立访客<InfoTip html="今日(按 UTC 日切)去重后的访问 IP 数量。" /></div>
+        <div class="lbl">独立访客<InfoTip html="今日(按服务器本地自然日切)去重后的访问 IP 数量。" /></div>
         <div class="val">{{ fmt(summary.unique_visitors) }}</div>
       </div>
       <div class="kpi danger">
@@ -61,7 +61,8 @@
       </div>
     </div>
 
-    <div class="grid-4">
+    <!-- 两张饼图:攻击类型分布 + 地域分布(top_regions 现返回中文国家名,需求 1)。 -->
+    <div class="grid-2">
       <div class="card">
         <div class="card-hd">攻击类型分布</div>
         <div class="chart-wrap">
@@ -69,6 +70,16 @@
           <div v-if="!hasCats" class="empty-block">尚无类型命中</div>
         </div>
       </div>
+      <div class="card">
+        <div class="card-hd">地域分布</div>
+        <div class="chart-wrap">
+          <div v-show="nonEmpty(top.top_regions)" ref="topRegions" class="chart bar"></div>
+          <div v-if="!nonEmpty(top.top_regions)" class="empty-block">暂无拦截记录</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid-3">
       <div class="card">
         <div class="card-hd">攻击者 IP Top</div>
         <div class="chart-wrap">
@@ -94,38 +105,19 @@
 
     <div class="card">
       <div class="card-hd">
-        最近拦截事件
-        <span class="hint">每 {{ liveInterval }} 秒自动刷新</span>
+        拦截事件
+        <span class="hint">明细已迁移至独立页,支持按类型 / 地域 / 时间查询</span>
       </div>
-      <table class="tbl">
-        <thead>
-          <tr>
-            <th>时间</th><th>IP</th><th>地域</th><th>站点</th><th>URI</th>
-            <th>规则</th><th>类型</th><th>等级</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="(e, i) in recent" :key="i">
-            <td>{{ fmtTs(e.ts) }}</td>
-            <td>{{ e.ip || '—' }}</td>
-            <td>{{ e.country || e.iso || '—' }}</td>
-            <td>{{ e.host || '—' }}</td>
-            <td class="uri" :title="e.uri">{{ e.uri || '—' }}</td>
-            <td>{{ e.rule || '—' }}</td>
-            <td><span class="tag" :class="'cat-' + (e.category || 'unknown')">{{ e.category || '—' }}</span></td>
-            <td><span class="tag" :class="'lv-' + (e.level || 'medium')">{{ e.level || '—' }}</span></td>
-          </tr>
-          <tr v-if="recent.length === 0">
-            <td colspan="8" class="empty">暂无拦截事件</td>
-          </tr>
-        </tbody>
-      </table>
+      <div class="events-entry">
+        <router-link class="btn ghost sm" :to="{ name: 'waf-events' }">查看全部拦截事件 →</router-link>
+      </div>
     </div>
   </div>
 </template>
 
 <script>
 import { api } from '../api'
+import { fmtTs, fmtBucket } from '../utils/time'
 import InfoTip from '../components/InfoTip.vue'
 
 // 图表库只在真正进入本页时才拉,避免拖慢首屏。
@@ -158,8 +150,6 @@ export default {
       summary: {},
       trend: { buckets: [], attacks: [], requests: [], unit: 'minute' },
       top: { top_ips: [], top_hosts: [], top_cats: [], top_rules: [], top_regions: [] },
-      recent: [],
-      liveInterval: 5,
       lastUpdate: '',
       error: '',
       charts: {},
@@ -188,8 +178,7 @@ export default {
   },
   async mounted() {
     await this.refreshAll()
-    // 事件表 5 秒轮询;summary/timeseries/top 15 秒轮询,避免频繁打 DB。
-    this._timers.push(setInterval(() => this.refreshLive(), this.liveInterval * 1000))
+    // summary/timeseries/top 15 秒轮询,避免频繁打 DB。事件明细已迁至独立页,本页不再轮询 live。
     this._timers.push(setInterval(() => this.refreshAggregates(), 15000))
     window.addEventListener('resize', this.onResize)
   },
@@ -200,15 +189,11 @@ export default {
     this.charts = {}
   },
   methods: {
+    fmtTs,
+    fmtBucket,
     fmt(n) {
       if (n === undefined || n === null) return '0'
       return Number(n).toLocaleString()
-    },
-    fmtTs(ts) {
-      if (!ts) return '—'
-      const d = new Date(ts)
-      if (Number.isNaN(d.getTime())) return String(ts)
-      return d.toLocaleString()
     },
     nonEmpty(arr) {
       return Array.isArray(arr) && arr.length > 0
@@ -219,7 +204,7 @@ export default {
       await this.refreshAggregates()
     },
     async refreshAll() {
-      await Promise.all([this.refreshAggregates(), this.refreshLive()])
+      await this.refreshAggregates()
     },
     async refreshAggregates() {
       this.error = ''
@@ -261,16 +246,6 @@ export default {
         top_regions: arr(p.top_regions),
       }
     },
-    async refreshLive() {
-      try {
-        const r = await api.postureLive()
-        if (r && Array.isArray(r.recent_blocked)) this.recent = r.recent_blocked
-        else this.recent = []
-      } catch (e) {
-        // live 失败静默:拦截事件表属信息展示,不打断主流程。
-        this.error = this.error || ('实时数据拉取失败:' + e.message)
-      }
-    },
     async renderCharts() {
       const echarts = await loadEcharts()
       // 数据缺失时不 init echarts,避免运行时 option.series/axis 为 undefined 触发
@@ -278,6 +253,7 @@ export default {
       this.renderOne(echarts, 'trendBlock', this.hasAttacks, () => this.blockTrendOption())
       this.renderOne(echarts, 'trendReq', this.hasRequests, () => this.reqTrendOption())
       this.renderOne(echarts, 'cat', this.hasCats, () => this.catOption())
+      this.renderOne(echarts, 'topRegions', this.nonEmpty(this.top.top_regions), () => this.regionOption())
       this.renderOne(echarts, 'topIps', this.nonEmpty(this.top.top_ips), () => this.barOption(this.top.top_ips, 'IP', '#e0654f'))
       this.renderOne(echarts, 'topHosts', this.nonEmpty(this.top.top_hosts), () => this.barOption(this.top.top_hosts, '站点', '#3d7dff'))
       this.renderOne(echarts, 'topRules', this.nonEmpty(this.top.top_rules), () => this.barOption(this.top.top_rules, '规则', '#f2a44b'))
@@ -300,7 +276,8 @@ export default {
       Object.values(this.charts).forEach((c) => c && c.resize && c.resize())
     },
     blockTrendOption() {
-      const b = this.trend.buckets || []
+      // buckets 现在是 RFC3339 UTC,按浏览器本地时区渲染为轴标签(需求 3)。
+      const b = (this.trend.buckets || []).map((x) => this.fmtBucket(x, this.trend.unit))
       return {
         ...CHART_DEFAULTS,
         tooltip: { trigger: 'axis', axisPointer: { type: 'cross' } },
@@ -317,7 +294,7 @@ export default {
       }
     },
     reqTrendOption() {
-      const b = this.trend.buckets || []
+      const b = (this.trend.buckets || []).map((x) => this.fmtBucket(x, this.trend.unit))
       return {
         ...CHART_DEFAULTS,
         tooltip: { trigger: 'axis', axisPointer: { type: 'cross' } },
@@ -337,6 +314,26 @@ export default {
       const data = (this.top.top_cats || [])
         .filter((x) => x && (x.count > 0))
         .map((x) => ({ name: x.key || 'unknown', value: x.count }))
+      return {
+        tooltip: { trigger: 'item', formatter: '{b}: {c} ({d}%)' },
+        legend: { bottom: 0, type: 'scroll', textStyle: { fontSize: 11 } },
+        series: [
+          {
+            type: 'pie',
+            radius: ['45%', '70%'],
+            center: ['50%', '42%'],
+            data,
+            label: { formatter: '{b}\n{d}%', fontSize: 11 },
+            emphasis: { scale: true, scaleSize: 6 },
+          },
+        ],
+      }
+    },
+    regionOption() {
+      // top_regions 后端返回的是 country(中文国家名),这里直接以 key 作标签(需求 1)。
+      const data = (this.top.top_regions || [])
+        .filter((x) => x && (x.count > 0))
+        .map((x) => ({ name: x.key || '未知', value: x.count }))
       return {
         tooltip: { trigger: 'item', formatter: '{b}: {c} ({d}%)' },
         legend: { bottom: 0, type: 'scroll', textStyle: { fontSize: 11 } },
@@ -441,11 +438,16 @@ export default {
   grid-template-columns: repeat(4, 1fr);
   gap: 12px;
 }
+.grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+}
 @media (max-width: 1100px) {
   .grid-4 { grid-template-columns: repeat(2, 1fr); }
 }
 @media (max-width: 720px) {
-  .grid-2, .grid-4 { grid-template-columns: 1fr; }
+  .grid-2, .grid-4, .grid-3 { grid-template-columns: 1fr; }
   .kpis { grid-template-columns: repeat(2, 1fr); }
 }
 .card {
@@ -496,6 +498,7 @@ export default {
   text-overflow: ellipsis;
 }
 .tbl .empty { text-align: center; color: #98a1ac; padding: 20px 0; }
+.events-entry { padding: 4px 0; }
 .tag {
   display: inline-block;
   padding: 1px 8px;

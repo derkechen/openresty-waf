@@ -59,14 +59,15 @@ func dashboardSummary(c echo.Context) error {
 	window, _ := rangeToWindow(rng)
 	since := time.Now().UTC().Add(-window)
 
+	// 关键约束 6:白名单 allow 事件仅用于审计,不得计入"拦截"口径。
 	var blockTotal, attackerCount int64
 	if err := db.Db.Model(&db.WafEvent{}).
-		Where("ts >= ?", since).
+		Where("ts >= ? AND action != ?", since, "allow").
 		Select("COUNT(*)").Scan(&blockTotal).Error; err != nil {
 		return c.JSON(http.StatusOK, echo.Map{"error": err.Error()})
 	}
 	if err := db.Db.Model(&db.WafEvent{}).
-		Where("ts >= ?", since).
+		Where("ts >= ? AND action != ?", since, "allow").
 		Distinct("ip").Count(&attackerCount).Error; err != nil {
 		return c.JSON(http.StatusOK, echo.Map{"error": err.Error()})
 	}
@@ -110,7 +111,7 @@ func dashboardTimeseries(c echo.Context) error {
 	}
 	q := db.Db.Model(&db.WafEvent{}).
 		Select("strftime('"+format+"', ts) as bucket, COUNT(*) as n").
-		Where("ts >= ?", since).
+		Where("ts >= ? AND action != ?", since, "allow").
 		Group("bucket").
 		Order("bucket asc")
 	if err := q.Scan(&attackRows).Error; err != nil {
@@ -170,10 +171,15 @@ func dashboardTimeseries(c echo.Context) error {
 		attacks[i] = attackMap[b]
 		requests[i] = reqMap[b]
 	}
+	// 需求 3:对外统一输出 RFC3339 UTC(如 2026-01-01T09:00:00Z),前端按浏览器本地时区渲染。
+	isoBuckets := make([]string, len(buckets))
+	for i, b := range buckets {
+		isoBuckets[i] = labelToISO(b)
+	}
 	return c.JSON(http.StatusOK, echo.Map{
 		"range":    orDefault(rng, "24h"),
 		"unit":     unit,
-		"buckets":  buckets,
+		"buckets":  isoBuckets,
 		"attacks":  attacks,
 		"requests": requests,
 	})
@@ -202,7 +208,7 @@ func dashboardTop(c echo.Context) error {
 		out := []kv{}
 		err := db.Db.Model(&db.WafEvent{}).
 			Select(field+" as key, COUNT(*) as n").
-			Where("ts >= ? AND "+field+" != ''", since).
+			Where("ts >= ? AND action != ? AND "+field+" != ''", since, "allow").
 			Group("key").Order("n desc").Limit(limit).
 			Scan(&out).Error
 		if err != nil {
@@ -230,7 +236,8 @@ func dashboardTop(c echo.Context) error {
 	if err != nil {
 		return c.JSON(http.StatusOK, echo.Map{"error": err.Error()})
 	}
-	isos, err := top("iso")
+	// 需求 1:地域排行改用中文国家名(country 存的是 zh-CN 名,直接可读)。
+	regions, err := top("country")
 	if err != nil {
 		return c.JSON(http.StatusOK, echo.Map{"error": err.Error()})
 	}
@@ -241,7 +248,7 @@ func dashboardTop(c echo.Context) error {
 		"top_hosts":   hosts,
 		"top_cats":    cats,
 		"top_rules":   rules,
-		"top_regions": isos,
+		"top_regions": regions,
 	})
 }
 
@@ -253,6 +260,9 @@ func dashboardLive(c echo.Context) error {
 		Ip       string    `json:"ip"`
 		Iso      string    `json:"iso"`
 		Country  string    `json:"country"`
+		Province string    `json:"province"`
+		City     string    `json:"city"`
+		Region   string    `json:"region"`
 		Host     string    `json:"host"`
 		Uri      string    `json:"uri"`
 		Rule     string    `json:"rule"`
@@ -262,13 +272,16 @@ func dashboardLive(c echo.Context) error {
 	}
 	recent := []liveEvent{}
 	err := db.Db.Model(&db.WafEvent{}).
-		Select("ts, ip, iso, country, host, uri, rule, category, level, detail").
+		Select("ts, ip, iso, country, province, city, host, uri, rule, category, level, detail").
 		Order("ts desc").Limit(20).Scan(&recent).Error
 	if err != nil {
 		return c.JSON(http.StatusOK, echo.Map{"error": err.Error()})
 	}
 	if recent == nil {
 		recent = []liveEvent{}
+	}
+	for i := range recent {
+		recent[i].Region = ipRegion(recent[i].Iso, recent[i].Country, recent[i].Province, recent[i].City)
 	}
 
 	stats := fetchOmStatsRaw()
@@ -305,6 +318,16 @@ func dashboardLive(c echo.Context) error {
 		"recent_blocked": recent,
 		"generated_at":   time.Now().UTC().Format(time.RFC3339),
 	})
+}
+
+// labelToISO 把内部对齐用的桶标签("YYYY-MM-DD HH:MM",小时粒度为 ":00")
+// 转为 RFC3339 UTC。解析失败(理论上不会)原样返回,不阻断趋势输出。
+func labelToISO(label string) string {
+	t, err := time.Parse("2006-01-02 15:04", label)
+	if err != nil {
+		return label
+	}
+	return t.UTC().Format(time.RFC3339)
 }
 
 func parseMinuteKey(s string) int64 {

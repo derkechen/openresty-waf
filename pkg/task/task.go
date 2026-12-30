@@ -47,6 +47,13 @@ func InitTask() error {
 		return err
 	}
 
+	// IP 黑白名单兜底重写(需求 4):ip_list.json 不在 reload 指纹管线内,
+	// 靠每分钟幂等重写收敛容器重建/换机后的丢失(内容未变时零 IO)。
+	err = c.Add("ip_list", "* * * * *", syncIpListTask)
+	if err != nil {
+		return err
+	}
+
 	c.Start()
 	Task = c
 	return nil
@@ -123,5 +130,12 @@ func maintainAnubis() {
 	if err := anubis.Ensure(); err != nil {
 		// Ensure 失败包括“退避中”,属预期内的自愈节奏,记 Warn 不刷 Error。
 		log.Warnf("anubis ensure: %s", err.Error())
+	}
+}
+
+// syncIpListTask 每分钟幂等重写 ip_list.json,收敛下发文件意外丢失(容器重建/换机)。
+func syncIpListTask() {
+	if err := waf.SyncIpList(); err != nil {
+		log.Errorf("sync ip list: %s", err.Error())
 	}
 }

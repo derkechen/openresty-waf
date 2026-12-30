@@ -152,6 +152,24 @@ func New(jwtKey string) *echo.Echo {
 	ag.POST("/waf/sync", syncWaf)
 	ag.GET("/waf/status", getWafStatus)
 
+	// 需求 2:拦截事件独立页(只读分页查询 + 筛选候选值)。
+	ag.GET("/waf/events", listWafEvents)
+	ag.GET("/waf/events/filters", wafEventFilters)
+
+	// 需求 4:IP 黑白名单(组/条目/系统封禁)。写操作只异步落 ip_list.json,不 reload。
+	ag.GET("/waf/ip-groups", getIpGroups)
+	ag.POST("/waf/ip-groups", addIpGroup)
+	ag.PUT("/waf/ip-groups", setIpGroup)
+	ag.DELETE("/waf/ip-groups", delIpGroups)
+
+	ag.GET("/waf/ip-items", getIpItems)
+	ag.POST("/waf/ip-items", addIpItem)
+	ag.PUT("/waf/ip-items", setIpItem)
+	ag.DELETE("/waf/ip-items", delIpItems)
+
+	ag.GET("/waf/ip-bans", getIpBans)
+	ag.POST("/waf/ip-bans/unban", unbanIp)
+
 	// 人机验证(Anubis):全局配置与进程运维。这些路由走 triggerWafSync(重渲染 + 按指纹重启)。
 	ag.GET("/anubis/config", getAnubisConfig)
 	ag.PUT("/anubis/config", setAnubisConfig)
