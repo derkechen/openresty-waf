@@ -120,10 +120,21 @@ export const api = {
   getNativeChallengePage: () => req('GET', '/api/v1/admin/anubis/page/native'),
 
   // ---- 安全态势页 ----
-  postureSummary: (range = '24h') => req('GET', '/api/v1/admin/dashboard/summary?range=' + encodeURIComponent(range)),
-  postureTimeseries: (range = '24h') => req('GET', '/api/v1/admin/dashboard/timeseries?range=' + encodeURIComponent(range)),
-  postureTop: (range = '24h', limit = 10) => req('GET', `/api/v1/admin/dashboard/top?range=${encodeURIComponent(range)}&limit=${limit}`),
+  postureSummary: (range = '24h', siteId = 0) => req('GET', `/api/v1/admin/dashboard/summary?range=${encodeURIComponent(range)}&site_id=${encodeURIComponent(siteId || 0)}`),
+  postureTimeseries: (range = '24h', siteId = 0) => req('GET', `/api/v1/admin/dashboard/timeseries?range=${encodeURIComponent(range)}&site_id=${encodeURIComponent(siteId || 0)}`),
+  postureTop: (range = '24h', limit = 10, siteId = 0) => req('GET', `/api/v1/admin/dashboard/top?range=${encodeURIComponent(range)}&limit=${limit}&site_id=${encodeURIComponent(siteId || 0)}`),
   postureLive: () => req('GET', '/api/v1/admin/dashboard/live'),
+
+  // ---- 日志:访问日志查看 + 保留配置 ----
+  getAccessLogs: (params = {}) => {
+    const qs = Object.entries(params)
+      .filter(([, v]) => v !== undefined && v !== null && v !== '')
+      .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
+      .join('&')
+    return req('GET', '/api/v1/admin/logs/access' + (qs ? '?' + qs : ''))
+  },
+  getLogConfig: () => req('GET', '/api/v1/admin/log_config'),
+  setLogConfig: (b) => req('PUT', '/api/v1/admin/log_config', b),
 
   // ---- 需求 2:拦截事件独立页(只读分页查询 + 筛选候选值) ----
   wafEvents: (params = {}) => {

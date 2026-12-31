@@ -109,8 +109,12 @@ function _M.stats()
             risk = trimmed
         end
 
+        -- req 是小时粒度 map({["HH"]=cnt}),不是累计总数;累计总数存在纯 "req" 键
+        -- (见 _M.log 里的 db:incr("req", 1, 0),无 TTL)。纯键不以 "req:" 开头,
+        -- 不会落入上面的小时 map 收集,这里单独取出来以 req_total 透传给态势页。
         local data = cjson.encode({
             req = req, reqm = reqm, geo = geo, uniq = db:get("uq:" .. day) or 0,
+            req_total = db:get("req") or 0,
             banned = banned, risk = risk,
         })
         echo(data)

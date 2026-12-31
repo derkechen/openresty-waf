@@ -123,6 +123,11 @@ func New(jwtKey string) *echo.Echo {
 	ag.GET("/version", getVersion)
 	ag.GET("/update", update)
 
+	// 日志:访问日志只读查看 + 保留窗口配置。
+	ag.GET("/logs/access", listAccessLogs)
+	ag.GET("/log_config", getLogConfig)
+	ag.PUT("/log_config", setLogConfig)
+
 	// uuWAF 融合:节点/策略/规则/绑定/下发/状态
 	ag.GET("/waf/nodes", getWafNodes)
 	ag.POST("/waf/nodes", addWafNode)

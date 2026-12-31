@@ -156,12 +156,12 @@
         <section class="sec">
           <div class="sec-t">功能开关</div>
           <div class="switch-grid">
-            <label class="ck"><input type="checkbox" v-model="form.force_ssl" style="width: auto" /> 强制 HTTPS 跳转</label>
-            <label class="ck"><input type="checkbox" v-model="form.hsts" style="width: auto" /> HSTS</label>
-            <label class="ck"><input type="checkbox" v-model="form.http2" style="width: auto" /> HTTP/2</label>
-            <label class="ck"><input type="checkbox" v-model="form.cache" style="width: auto" /> 静态缓存</label>
-            <label class="ck"><input type="checkbox" v-model="form.gzip" style="width: auto" /> Gzip 压缩</label>
-            <label class="ck"><input type="checkbox" v-model="form.ipv6" style="width: auto" /> 监听 IPv6</label>
+            <label class="ck"><input type="checkbox" v-model="form.force_ssl" style="width: auto" /> 强制 HTTPS 跳转 <InfoTip label="?" html="<b>作用</b>:对该站点注入 <code>force_ssl.conf</code>,把访问 <code>http://</code> 的请求以 <code>301</code> 永久重定向到同名 <code>https://</code>。<br><b>前提</b>:站点必须已配置 HTTPS 监听并选择证书,否则跳转后会因无有效证书而无法访问。<br><b>建议</b>:签发证书后开启,并配合下方 HSTS 一起用。" /></label>
+            <label class="ck"><input type="checkbox" v-model="form.hsts" style="width: auto" /> HSTS <InfoTip label="?" html="<b>作用</b>:响应头注入 <code>Strict-Transport-Security</code>(有效期见 <code>hsts.conf</code> 的 <code>max-age</code>),告诉浏览器在有效期内<b>只用 HTTPS</b> 访问本站,即便用户手输 http 也直接走 HTTPS,可缓解降级与 SSL 剥离攻击。<br><b>注意</b>:一旦下发较难撤回(浏览器会记住),请确认该域名<b>长期具备有效 HTTPS 证书</b>再开启。" /></label>
+            <label class="ck"><input type="checkbox" v-model="form.http2" style="width: auto" /> HTTP/2 <InfoTip label="?" html="<b>作用</b>:在该 server 上开启 <code>http2 on;</code>,启用 HTTP/2 多路复用、头部压缩等特性,提升页面加载与并发性能。<br><b>前提</b>:HTTP/2 需 HTTPS(TLS)才能被浏览器实际使用,请确保已配置证书与 443 等 SSL 监听。<br>关闭则仅以 HTTP/1.1 提供服务。" /></label>
+            <label class="ck"><input type="checkbox" v-model="form.cache" style="width: auto" /> 静态缓存 <InfoTip label="?" html="<b>作用</b>:启用响应缓存。<b>反向代理</b>location 走 <code>cache.conf</code>(<code>proxy_cache</code> 缓存回源结果);<b>本地静态</b>站点走 <code>static_cache.conf</code>(下发 <code>Cache-Control</code> 让浏览器/CDN 缓存,因对本地文件 proxy_cache 无意义)。<br><b>取舍</b>:开启可降低回源压力、加快响应;内容更新频繁或有登录态/动态数据时慎用,以免缓存到过期或用户相关内容。" /></label>
+            <label class="ck"><input type="checkbox" v-model="form.gzip" style="width: auto" /> Gzip 压缩 <InfoTip label="?" html="<b>作用</b>:控制该站点是否对文本响应(HTML/CSS/JS 等)做 gzip 压缩。默认<b>开启</b>;关闭时在该 server 注入 <code>gzip off;</code>。<br><b>收益</b>:开启显著减小传输体积、加快加载(尤其文本资源);一般保持开启,仅当上游已压缩或 CPU 受限时关闭。" /></label>
+            <label class="ck"><input type="checkbox" v-model="form.ipv6" style="width: auto" /> 监听 IPv6 <InfoTip label="?" html="<b>作用</b>:为站点的每个监听端口额外生成 <code>listen [::]:端口</code>,使其同时接受 IPv6 连接(默认仅监听 IPv4)。<br><b>前提</b>:宿主机/容器需具备可用的 IPv6 地址与网络,否则该项不影响 IPv4 访问。" /></label>
           </div>
         </section>
 

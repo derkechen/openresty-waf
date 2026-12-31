@@ -20,9 +20,13 @@
         <router-link to="/waf/policies">防护策略</router-link>
         <router-link to="/waf/rules">规则库</router-link>
         <router-link to="/waf/iplists">IP 名单</router-link>
-        <router-link to="/waf/challenge-page">挑战页</router-link>
         <router-link to="/waf/bindings">站点防护绑定</router-link>
         <router-link to="/waf/events">拦截日志</router-link>
+        <router-link to="/logs/access">访问日志</router-link>
+
+        <div class="nav-group">人机验证</div>
+        <router-link to="/waf/challenge-page">挑战页</router-link>
+        <router-link to="/waf/human-verification">人机验证</router-link>
 
         <div class="nav-group">系统</div>
         <router-link to="/users">用户</router-link>
@@ -66,7 +70,9 @@ const titles = {
   'waf-rules': '规则库',
   'waf-bindings': '站点防护绑定',
   'waf-challenge-page': '挑战页',
+  'waf-human-verification': '人机验证',
   'waf-events': '拦截日志',
+  'access-logs': '访问日志',
   'waf-iplists': 'IP 名单',
 }
 
@@ -85,6 +91,8 @@ const hints = {
   'waf-challenge-page': '人机验证挑战页的定制面。选左侧要编的页(全局默认或某站点定制页),右侧填内容并预览;<b>保存后约 1 秒内全面生效</b> —— 不需 reload OpenResty、不需重启引擎。内容存在数据库(SQLite 是唯一真相源),磁盘上的 HTML 只是派生态:误删、容器重建、换机器都会自动还原。<code>page_sync=disk</code> 时可以直接改挂卷里的文件。',
   'waf-events': '引擎侧拦截/放行事件的只读查询页。事件由引擎写入后每分钟批量入库,因此本页数据相比实时有 ≤ 1 分钟延迟(属预期)。可按时间区间、攻击类型、地域、IP、站点、动作、关键字组合筛选;归属地国外只显示国家名、国内显示省份+城市。',
   'waf-iplists': '全局生效的 IP 黑/白名单(支持单 IP 与 CIDR)。<b>命中白名单直接放行并跳过 CC/自定义规则/人机验证</b>(仅留一条审计事件,不计入拦截统计);命中黑名单直接拦截。增删改/启停<b>免 reload 实时生效</b>(默认 ≤ 3 秒)。“系统封禁”分区只读展示引擎自动产生的 CC 封禁(source=cc)与高频风险 IP(source=freq),可一键解封或转为永久黑名单。',
+  'waf-human-verification': '人机验证(Anubis)引擎的<b>进程级</b>配置面:启用开关、运行形态、监听地址、默认挑战难度/算法、Cookie 属性、fail-open、签名密钥与运行状态。能<b>按站点</b>生效的参数(启停、难度、算法、豁免)在「防护策略」里维护,两处不重复。挑战页正文请到「挑战页」子菜单编辑。',
+  'access-logs': 'nginx 主访问日志(<code>logs/access.log</code>)的只读尾部查看,按 proxy 日志格式解析成结构化字段。默认展示最近 200 行,可按 IP / 路径 / 状态 / UA 关键字过滤。保留天数与强制轮转在「设置 → 日志设置」调整;此页只读,不改动任何日志。',
 }
 
 export default {

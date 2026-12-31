@@ -109,7 +109,15 @@ func ingestWafEvents() {
 }
 
 func pruneWafEvents() {
-	n, err := waf.PruneEvents(90 * 24 * time.Hour)
+	// 保留窗口取自「日志设置」单行配置(默认 90 天);读失败退回 90 天保底。
+	lc := db.LogConfig{}
+	retention := 90 * 24 * time.Hour
+	if err := lc.Get(); err != nil {
+		log.Warnf("read log config for prune, fallback 90d: %s", err.Error())
+	} else {
+		retention = time.Duration(lc.EventRetentionDays) * 24 * time.Hour
+	}
+	n, err := waf.PruneEvents(retention)
 	if err != nil {
 		log.Errorf("prune waf events: %s", err.Error())
 		return

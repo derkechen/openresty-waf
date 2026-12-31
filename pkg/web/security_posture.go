@@ -6,6 +6,7 @@ import (
 	"om/pkg/util"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/labstack/echo/v4"
@@ -13,7 +14,47 @@ import (
 	"github.com/shirou/gopsutil/v4/disk"
 	"github.com/shirou/gopsutil/v4/mem"
 	"github.com/tidwall/gjson"
+	"gorm.io/gorm"
 )
+
+// postureHostCond 依据 site_id 查询参数把"按站点查看"翻译成 WafEvent.host 上的过滤条件。
+// 站点的 domains 是一段 JSON 数组;普通域名走等值匹配,*.example.com 通配符降级为
+// host LIKE '%.example.com'。返回 active=false 表示未选站点(全局口径);站点不存在或
+// 无有效域名时返回恒假条件 "1 = 0",让态势数据自然为空而不影响其它查询。
+func postureHostCond(c echo.Context) (cond string, args []interface{}, active bool) {
+	sid := c.QueryParam("site_id")
+	if sid == "" || sid == "0" {
+		return "", nil, false
+	}
+	id, err := strconv.Atoi(sid)
+	if err != nil || id <= 0 {
+		return "", nil, false
+	}
+	var s db.Site
+	if gerr := s.Get(uint(id)); gerr != nil {
+		return "1 = 0", nil, true
+	}
+	var parts []string
+	var vals []interface{}
+	gjson.Parse(s.Domains).ForEach(func(_, v gjson.Result) bool {
+		d := strings.TrimSpace(v.String())
+		if d == "" {
+			return true
+		}
+		if strings.HasPrefix(d, "*.") {
+			parts = append(parts, "host LIKE ?")
+			vals = append(vals, "%"+strings.TrimPrefix(d, "*"))
+			return true
+		}
+		parts = append(parts, "host = ?")
+		vals = append(vals, d)
+		return true
+	})
+	if len(parts) == 0 {
+		return "1 = 0", nil, true
+	}
+	return "(" + strings.Join(parts, " OR ") + ")", vals, true
+}
 
 // 安全态势页对应的四个只读接口,数据源:
 //   - WafEvent(SQLite):引擎侧的拦截事件,由 pkg/waf.IngestEvents 定时 tail 落库;
@@ -58,24 +99,32 @@ func dashboardSummary(c echo.Context) error {
 	rng := c.QueryParam("range")
 	window, _ := rangeToWindow(rng)
 	since := time.Now().UTC().Add(-window)
+	hostCond, hostArgs, scoped := postureHostCond(c)
 
 	// 关键约束 6:白名单 allow 事件仅用于审计,不得计入"拦截"口径。
+	// 按站点查看时,拦截/攻击者口径叠加 host 过滤(access_total、独立访客仍为全局,
+	// 因为 Lua kvdb 计数不按站点区分)。
+	blockQ := func() *gorm.DB {
+		d := db.Db.Model(&db.WafEvent{}).Where("ts >= ? AND action != ?", since, "allow")
+		if scoped {
+			d = d.Where(hostCond, hostArgs...)
+		}
+		return d
+	}
 	var blockTotal, attackerCount int64
-	if err := db.Db.Model(&db.WafEvent{}).
-		Where("ts >= ? AND action != ?", since, "allow").
-		Select("COUNT(*)").Scan(&blockTotal).Error; err != nil {
+	if err := blockQ().Select("COUNT(*)").Scan(&blockTotal).Error; err != nil {
 		return c.JSON(http.StatusOK, echo.Map{"error": err.Error()})
 	}
-	if err := db.Db.Model(&db.WafEvent{}).
-		Where("ts >= ? AND action != ?", since, "allow").
-		Distinct("ip").Count(&attackerCount).Error; err != nil {
+	if err := blockQ().Distinct("ip").Count(&attackerCount).Error; err != nil {
 		return c.JSON(http.StatusOK, echo.Map{"error": err.Error()})
 	}
 
 	// accessTotal 用「自启动累计」近似,和现有 dashboard 保持一致语义;
 	// uniqueVisitors 用今日 UTC 的 uq 键。取不到时统一给 0,前端按 '-' 显示。
+	// 注意:累计总数取 req_total(Lua 侧纯 "req" 键),而 "req" 字段是小时粒度 map,
+	// 早期误读 stats.Get("req").Int() 对对象取整恒为 0,导致访问总数一直显示 0。
 	stats := fetchOmStatsRaw()
-	accessTotal := stats.Get("req").Int() // req 键:自启动累计
+	accessTotal := stats.Get("req_total").Int()
 	uniq := int64(0)
 	// Lua 侧 stats 输出把 uniq 作为顶层字段返回。
 	uniq = stats.Get("uniq").Int()
@@ -87,6 +136,7 @@ func dashboardSummary(c echo.Context) error {
 		"block_total":      blockTotal,
 		"unique_visitors":  uniq,
 		"attacker_count":   attackerCount,
+		"scoped_by_site":   scoped,
 		"generated_at":     time.Now().UTC().Format(time.RFC3339),
 		"_stats_available": stats.Exists(),
 	})
@@ -109,11 +159,15 @@ func dashboardTimeseries(c echo.Context) error {
 	if unit == "hour" {
 		format = "%Y-%m-%d %H:00"
 	}
+	hostCond, hostArgs, scoped := postureHostCond(c)
 	q := db.Db.Model(&db.WafEvent{}).
 		Select("strftime('"+format+"', ts) as bucket, COUNT(*) as n").
 		Where("ts >= ? AND action != ?", since, "allow").
 		Group("bucket").
 		Order("bucket asc")
+	if scoped {
+		q = q.Where(hostCond, hostArgs...)
+	}
 	if err := q.Scan(&attackRows).Error; err != nil {
 		return c.JSON(http.StatusOK, echo.Map{"error": err.Error()})
 	}
@@ -204,12 +258,16 @@ func dashboardTop(c echo.Context) error {
 	}
 	// 必须初始化为空切片,否则 GORM 无命中时 out == nil,JSON 序列化为 null,
 	// 前端 echarts 会抛 "Cannot read properties of undefined (reading 'type')"。
+	hostCond, hostArgs, scoped := postureHostCond(c)
 	top := func(field string) ([]kv, error) {
 		out := []kv{}
-		err := db.Db.Model(&db.WafEvent{}).
+		d := db.Db.Model(&db.WafEvent{}).
 			Select(field+" as key, COUNT(*) as n").
-			Where("ts >= ? AND action != ? AND "+field+" != ''", since, "allow").
-			Group("key").Order("n desc").Limit(limit).
+			Where("ts >= ? AND action != ? AND "+field+" != ''", since, "allow")
+		if scoped {
+			d = d.Where(hostCond, hostArgs...)
+		}
+		err := d.Group("key").Order("n desc").Limit(limit).
 			Scan(&out).Error
 		if err != nil {
 			return nil, err
@@ -285,7 +343,7 @@ func dashboardLive(c echo.Context) error {
 	}
 
 	stats := fetchOmStatsRaw()
-	totalReqs := stats.Get("req").Int()
+	totalReqs := stats.Get("req_total").Int()
 	// 从 reqm 里取最近一分钟作为 QPS 基础,若无则回退到 req:HH / 60。
 	var qps int64
 	var latestMinute, latestVal int64

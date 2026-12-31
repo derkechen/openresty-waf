@@ -11,16 +11,27 @@
         >{{ r.label }}</button>
       </div>
       <div class="actions">
+        <label class="site-pick">
+          站点
+          <select v-model.number="siteId" @change="onSiteChange">
+            <option :value="0">全部站点</option>
+            <option v-for="s in sites" :key="s.id" :value="s.id">{{ s.name }}</option>
+          </select>
+          <InfoTip html="按站点查看:选中后拦截趋势、类型/地域/IP/规则 Top、拦截总数与攻击者数都只统计该站点域名命中的事件。访问总数、独立访客来自引擎的全局计数,不区分站点,始终为全站口径。" />
+        </label>
         <button class="btn ghost sm" @click="refreshAll">刷新</button>
         <span class="stamp">数据更新:{{ lastUpdate || '—' }}</span>
       </div>
     </div>
 
     <div v-if="error" class="msg err">{{ error }}</div>
+    <div v-if="scoped" class="msg scoped-tip">
+      当前正在查看「{{ currentSiteName }}」的安全态势;访问总数、独立访客、请求趋势为全局口径,不随站点筛选变化。
+    </div>
 
     <div class="kpis">
       <div class="kpi">
-        <div class="lbl">访问总数<InfoTip html="服务启动以来累计处理的请求总数,含放行与拦截。" /></div>
+        <div class="lbl">访问总数<InfoTip html="服务启动以来累计处理的请求总数(全局口径,含放行与拦截),不区分站点。" /></div>
         <div class="val">{{ fmt(summary.access_total) }}</div>
       </div>
       <div class="kpi warn">
@@ -147,6 +158,8 @@ export default {
     return {
       ranges: RANGES,
       range: '24h',
+      sites: [],
+      siteId: 0,
       summary: {},
       trend: { buckets: [], attacks: [], requests: [], unit: 'minute' },
       top: { top_ips: [], top_hosts: [], top_cats: [], top_rules: [], top_regions: [] },
@@ -160,6 +173,13 @@ export default {
     rangeLabel() {
       const r = RANGES.find((x) => x.key === this.range)
       return r ? r.label : this.range
+    },
+    scoped() {
+      return Number(this.siteId) > 0
+    },
+    currentSiteName() {
+      const s = this.sites.find((x) => Number(x.id) === Number(this.siteId))
+      return s ? s.name : '#' + this.siteId
     },
     trendUnitLabel() {
       return (this.trend.unit === 'hour' ? '小时' : '分钟') + '粒度'
@@ -177,6 +197,7 @@ export default {
     },
   },
   async mounted() {
+    this.loadSites()
     await this.refreshAll()
     // summary/timeseries/top 15 秒轮询,避免频繁打 DB。事件明细已迁至独立页,本页不再轮询 live。
     this._timers.push(setInterval(() => this.refreshAggregates(), 15000))
@@ -203,16 +224,29 @@ export default {
       this.range = k
       await this.refreshAggregates()
     },
+    async loadSites() {
+      try {
+        const r = await api.getSites()
+        this.sites = (r && r.sites) || []
+      } catch {
+        // 站点列表拉取失败不阻断态势页,下拉留"全部站点"即可。
+        this.sites = []
+      }
+    },
+    async onSiteChange() {
+      await this.refreshAggregates()
+    },
     async refreshAll() {
       await this.refreshAggregates()
     },
     async refreshAggregates() {
       this.error = ''
       try {
+        const sid = this.siteId
         const [s, t, p] = await Promise.all([
-          api.postureSummary(this.range),
-          api.postureTimeseries(this.range),
-          api.postureTop(this.range, 10),
+          api.postureSummary(this.range, sid),
+          api.postureTimeseries(this.range, sid),
+          api.postureTop(this.range, 10, sid),
         ])
         this.summary = s || {}
         this.trend = this.normalizeTrend(t)
@@ -410,6 +444,24 @@ export default {
   align-items: center;
   color: #6c757d;
   font-size: 12px;
+}
+.site-pick {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #6c757d;
+  font-size: 13px;
+}
+.site-pick select {
+  width: auto;
+  min-width: 120px;
+  padding: 3px 8px;
+  font-size: 13px;
+}
+.scoped-tip {
+  background: #eef4ff;
+  color: #2c5aa0;
+  border: 1px solid #d5e4ff;
 }
 .kpis {
   display: grid;
