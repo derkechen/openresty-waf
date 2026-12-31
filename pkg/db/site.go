@@ -13,6 +13,10 @@ type Site struct {
 	Gzip      bool   `json:"gzip"`
 	ForceSsl  bool   `json:"force_ssl"`
 	Hsts      bool   `json:"hsts"`
+	// MaxBodySize 是站点级 client_max_body_size(server 块),控制 Nginx 接收的请求体上限,
+	// 空则回落 nginx.conf 的全局默认(20m)。填写形如 "20m"/"500k"/"1024"/"0"(0=不限),
+	// 渲染前经 nginxSize 清洗,非法值一律忽略以保持继承全局默认,防注入到 nginx 配置。
+	MaxBodySize string `gorm:"type:varchar(16)" json:"max_body_size"`
 }
 
 func (t *Site) Count() (int64, error) {

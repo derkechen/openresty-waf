@@ -100,3 +100,85 @@ func TestSanitizeRelDir(t *testing.T) {
 		}
 	}
 }
+
+// nginxSize must accept plain byte counts, a single k/m/g suffix and "0", and reject
+// anything that could break out of the nginx directive (spaces, semicolons, braces, newlines).
+func TestNgxSizeSanitizer(t *testing.T) {
+	ok := []string{"20m", "500K", "1g", "1G", "1024", "0"}
+	for _, in := range ok {
+		if got := nginxSize(in); got != strings.TrimSpace(in) {
+			t.Errorf("nginxSize(%q) = %q, want kept", in, got)
+		}
+	}
+	bad := []string{"", "  ", "1 g", "1g; system", "-5", "abc", "1.5m", "2m3k", "{x}", "1m\n2m", "0x10"}
+	for _, in := range bad {
+		if got := nginxSize(in); got != "" {
+			t.Errorf("nginxSize(%q) = %q, want rejected (empty)", in, got)
+		}
+	}
+}
+
+// A location-level body_limit renders a client_max_body_size line; absent/invalid values
+// must not emit the directive (so the location keeps inheriting the server/http default).
+func TestBuildLocationsBodyLimit(t *testing.T) {
+	site := &db.Site{
+		Name:    "api",
+		Domains: `["api.example.com"]`,
+		Locations: `[{"path":"/upload","type":"proxy","protocol":"http","upstream_id":3,"upstream_path":"/","body_limit":"500m"},` +
+			`{"path":"/plain","type":"proxy","protocol":"http","upstream_id":3,"upstream_path":"/"},` +
+			`{"path":"/evil","type":"proxy","protocol":"http","upstream_id":3,"upstream_path":"/","body_limit":"1m; include /etc/passwd" }]`,
+	}
+	out := renderLocations(t, site)
+	if !strings.Contains(out, "client_max_body_size  500m;") {
+		t.Errorf("expected /upload to render bounded body size:\n%s", out)
+	}
+	// The /plain block must not carry the directive; assert at least one block lacks it.
+	if strings.Contains(out, "client_max_body_size  1m") {
+		t.Errorf("injection attempt must be rejected, not rendered:\n%s", out)
+	}
+	// Exactly one valid directive should exist (from /upload only).
+	if n := strings.Count(out, "client_max_body_size"); n != 1 {
+		t.Errorf("want 1 client_max_body_size directive, got %d:\n%s", n, out)
+	}
+}
+
+// The server template must parse and emit a server-level client_max_body_size when set,
+// and keep the exact "    include anubis_locations.conf;" line (no blank line injected)
+// when unset, so sites without the field render byte-for-byte as before.
+func TestServerTemplateBodySize(t *testing.T) {
+	tpl, err := NewTemplate("srv.tpl", srv_tpl)
+	if err != nil {
+		t.Fatalf("parse srv_tpl: %v", err)
+	}
+	withBody := &db.Site{
+		Name:        "up",
+		Domains:     `["a.example.com"]`,
+		Listeners:   `[{"port":80}]`,
+		Locations:   `[{"path":"/","type":"proxy","protocol":"http","upstream_id":1,"upstream_path":"/"}]`,
+		MaxBodySize: "1g",
+	}
+	out, err := tpl.Parse(withBody)
+	if err != nil {
+		t.Fatalf("render with body: %v", err)
+	}
+	if !strings.Contains(string(out), "    client_max_body_size  1g;") {
+		t.Errorf("server block missing indented body directive:\n%s", out)
+	}
+
+	noBody := &db.Site{
+		Name:      "plain",
+		Domains:   `["a.example.com"]`,
+		Listeners: `[{"port":80}]`,
+		Locations: `[{"path":"/","type":"proxy","protocol":"http","upstream_id":1,"upstream_path":"/"}]`,
+	}
+	out2, err := tpl.Parse(noBody)
+	if err != nil {
+		t.Fatalf("render without body: %v", err)
+	}
+	if strings.Contains(string(out2), "client_max_body_size") {
+		t.Errorf("unset MaxBodySize must not emit directive:\n%s", out2)
+	}
+	if !strings.Contains(string(out2), "\n    include anubis_locations.conf;\n") {
+		t.Errorf("unset case must keep the include line intact (no blank-line injection):\n%s", out2)
+	}
+}

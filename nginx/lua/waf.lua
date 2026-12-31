@@ -36,8 +36,12 @@ local function utf8_char(cp)
         0x80 + math_floor(cp / 0x40) % 0x40, 0x80 + cp % 0x40)
 end
 
--- body 读取上限,超过则不解析(避免大包拖垮 worker)。
-local BODY_LIMIT = 8 * 1024 * 1024
+-- WAF 检查窗口:无论 body 多大,只把前 BODY_LIMIT 字节交给规则检查。
+-- 注意这只决定"看多少",不决定"收多少"。真正拦下超大请求体的是入口的
+-- client_max_body_size(见 nginx.conf,默认 20m,可按站点/路径覆盖)——超限由 Nginx
+-- 在进入本引擎前就 413,不会走到这里。窗口外的 body 前缀仍会被扫,并对截断写一条
+-- WARN 审计,绝不静默跳过。1 MiB 足够覆盖绝大多数攻击载荷前缀,又不至于把整包读进内存。
+local BODY_LIMIT = 1024 * 1024
 
 local _M = {
     RULE_BLOCK = 1,
@@ -542,16 +546,53 @@ local function build_headers()
     })
 end
 
--- 请求 body 惰性解析:RAW 原始串 + FORM 表单表;超过 BODY_LIMIT 只置 RAW=nil。
+-- 请求 body 惰性解析:把"接收多少"与"检查多少"彻底分开。
+--   * 接收上限:入口 nginx client_max_body_size 决定(默认 20m,可按站点/路径覆盖),
+--     超限由 nginx 直接 413,根本不会走到这里 —— 这才是防大 body DoS 的真正闸门。
+--   * 检查窗口:本函数无论 body 多大,只把前 BODY_LIMIT(1 MiB)字节交给规则。
+-- 旧实现先 read_body() 再按请求头 Content-Length 判断,既拦不住大包(已经收完了),
+-- 又依赖可伪造/可缺失(chunked)的 CL;且 body 溢写临时文件时 get_body_data() 返回 nil,
+-- 规则什么都看不到。现改为:内存或临时文件都读头部 BODY_LIMIT 字节,截断时写 WARN 审计。
 local function build_form()
     ngx.req.read_body()
-    local cl = tonumber(ngx_var.content_length) or 0
     local raw
-    if cl <= BODY_LIMIT then
-        raw = ngx.req.get_body_data()
+    local truncated = false
+
+    local data = ngx.req.get_body_data()
+    if data then
+        -- body 较小、留在内存缓冲区:整段可用,但只取前 BODY_LIMIT 交规则。
+        if #data > BODY_LIMIT then
+            raw = string_sub(data, 1, BODY_LIMIT)
+            truncated = true
+        else
+            raw = data
+        end
+    else
+        -- body 大于 client_body_buffer_size 会溢写临时文件,get_body_data() 返回 nil。
+        -- 旧实现到此直接放弃 → 落盘的大 body 完全逃过检查;这里补读文件头部。
+        local file = ngx.req.get_body_file()
+        if file then
+            local f = io.open(file, "rb")
+            if f then
+                raw = f:read(BODY_LIMIT + 1)         -- 多读 1 字节用于判断是否被截断
+                f:close()
+                if raw and #raw > BODY_LIMIT then
+                    raw = string_sub(raw, 1, BODY_LIMIT)
+                    truncated = true
+                end
+            end
+        end
     end
+
+    if truncated then
+        ngx_log(ngx_WARN, "waf: request body exceeds ", BODY_LIMIT,
+            " bytes, only the first ", BODY_LIMIT, " bytes are inspected (rest forwarded unchecked)")
+    end
+
     local form = { RAW = raw, FORM = nil, FILES = nil }
-    if raw then
+    if raw and not truncated then
+        -- 仅在未截断时做结构化解析:截断后的 urlencoded/multipart 残包会让
+        -- get_post_args() 误报或漏字段,不如明确放弃结构化检查,交给 RAW 前缀规则。
         local ok, post = pcall(ngx.req.get_post_args)
         if ok then form.FORM = post end
     end

@@ -115,6 +115,14 @@
           </p>
         </section>
 
+        <!-- 请求体上限 -->
+        <section class="sec">
+          <div class="field" style="margin-bottom: 0">
+            <label>请求体上限 (client_max_body_size)<InfoTip html="<b>作用</b>:该站点 Nginx 允许接收的最大请求体。超过此值的请求由 <b>Nginx 在进入 WAF/上游前直接返回 413</b>,是防止大请求体耗尽带宽/连接/磁盘的<b>真正闸门</b>。<br><b>留空</b>:继承全局默认 <code>20m</code>(见 <code>nginx.conf</code>)。<br><b>取值</b>:如 <code>20m</code>、<code>500k</code>、<code>1g</code>、<code>1024</code>(纯数字按字节),<code>0</code> 表示该站点不限(慎用)。<br><b>与 WAF 检查窗口的区别</b>:WAF 只检查 body 的前 <code>1 MiB</code>;这里控制的是「允许多大」,不是「检查多大」。个别上传接口需要更大时,请在下方对应转发规则单独设更高的 <code>体上限</code>。" /></label>
+            <input v-model="form.max_body_size" placeholder="留空继承默认 20m,例如 20m / 1g / 0" />
+          </div>
+        </section>
+
         <!-- 转发规则 -->
         <section class="sec">
           <div class="sec-t">转发规则<InfoTip html="【反向代理】把站点路径反代到某个上游(后端服务器组);上游路径为转发到后端时重写的路径,默认 /。<br />【静态站点】由引擎直接读取挂载目录下的文件,目录名对应宿主机 <b>./om_sites/&lt;站点目录&gt;/</b>,把 index.html 等页面放进去即可访问;留空则默认用站点域名作为目录名。勾选 SPA 回落后,未命中的路径会回送到 /index.html(Vue/React history 路由需要),不勾选则返回 404。" /></div>
@@ -123,7 +131,7 @@
             <a @click="go('upstreams')">上游</a>
             页创建后端服务器组。
           </div>
-          <div class="list-head loc-head"><span>路径</span><span>类型</span><span>协议</span><span>上游</span><span>上游路径</span><span></span></div>
+          <div class="list-head loc-head"><span>路径</span><span>类型</span><span>协议</span><span>上游</span><span>上游路径</span><span>体上限</span><span></span></div>
           <div v-for="(loc, i) in form.locations" :key="'loc' + i" class="dyn-row loc-row">
             <input v-model="form.locations[i].path" placeholder="/" />
             <select v-model="form.locations[i].type">
@@ -147,6 +155,7 @@
               </select>
               <input v-model="form.locations[i].upstream_path" placeholder="/ (转发到上游的路径)" />
             </template>
+            <input v-model="form.locations[i].body_limit" title="该路径的 client_max_body_size,如 1g;留空继承站点/全局默认" placeholder="默认" />
             <button class="icon-btn" :disabled="form.locations.length <= 1" title="删除该规则" @click="form.locations.splice(i, 1)">✕</button>
           </div>
           <button class="link-btn" @click="addLocation">＋ 添加转发规则</button>
@@ -180,7 +189,7 @@ import { api } from '../api'
 import InfoTip from '../components/InfoTip.vue'
 
 function blankLocation() {
-  return { path: '/', type: 'proxy', protocol: 'http', upstream_id: 0, upstream_path: '/', root: '', spa: false }
+  return { path: '/', type: 'proxy', protocol: 'http', upstream_id: 0, upstream_path: '/', root: '', spa: false, body_limit: '' }
 }
 
 function blankForm() {
@@ -200,6 +209,7 @@ function blankForm() {
     gzip: true,
     force_ssl: true,
     hsts: false,
+    max_body_size: '',
   }
 }
 
@@ -324,6 +334,7 @@ export default {
         upstream_path: l.upstream_path || '/',
         root: l.root || '',
         spa: !!l.spa,
+        body_limit: l.body_limit || '',
       }))
       const domains = this.parseArr(r.domains)
       this.form = {
@@ -339,6 +350,7 @@ export default {
         gzip: !!r.gzip,
         force_ssl: !!r.force_ssl,
         hsts: !!r.hsts,
+        max_body_size: r.max_body_size || '',
       }
       this.show = true
     },
@@ -377,13 +389,22 @@ export default {
             upstream_path: (l.upstream_path || '/').trim() || '/',
             root: (l.root || '').trim().replace(/^\/+|\/+$/g, ''),
             spa: !!l.spa,
+            body_limit: (l.body_limit || '').trim(),
           }
         })
         .filter((l) => l.path && (l.type === 'static' || l.upstream_id > 0))
       if (!locations.length) return this.flashErr('请至少配置一条转发规则(反向代理规则需选择上游)')
       const dirRegx = /^[0-9a-zA-Z._-]+(\/[0-9a-zA-Z._-]+)*$/
+      const sizeRegx = /^(0|[1-9][0-9]*[kKmMgG]?)$/
+      const maxBody = (this.form.max_body_size || '').trim()
+      if (maxBody && !sizeRegx.test(maxBody)) {
+        return this.flashErr('请求体上限格式不正确(示例 20m / 500k / 1g / 1024 / 0):' + maxBody)
+      }
       for (const l of locations) {
         if (!/^\//.test(l.path)) return this.flashErr('转发路径需以 / 开头:' + l.path)
+        if (l.body_limit && !sizeRegx.test(l.body_limit)) {
+          return this.flashErr('转发规则体上限格式不正确(路径 ' + l.path + '):' + l.body_limit)
+        }
         const badSeg = l.root.split('/').some((s) => s === '..' || s === '.')
         if (l.type === 'static' && l.root && (!dirRegx.test(l.root) || badSeg)) {
           return this.flashErr('站点目录只允许字母、数字与 . - _ /,且不能用 .. 越出 om_sites:' + l.root)
@@ -400,9 +421,13 @@ export default {
         domains: JSON.stringify(domains),
         listeners: JSON.stringify(listeners),
         locations: JSON.stringify(
-          locations.map((l) => (l.type === 'static'
-            ? { path: l.path, type: 'static', root: l.root, spa: l.spa }
-            : { path: l.path, type: 'proxy', protocol: l.protocol, upstream_id: l.upstream_id, upstream_path: l.upstream_path }))
+          locations.map((l) => {
+            const base = l.type === 'static'
+              ? { path: l.path, type: 'static', root: l.root, spa: l.spa }
+              : { path: l.path, type: 'proxy', protocol: l.protocol, upstream_id: l.upstream_id, upstream_path: l.upstream_path }
+            if (l.body_limit) base.body_limit = l.body_limit
+            return base
+          })
         ),
         cert_id: this.form.cert_id || 0,
         http2: this.form.http2,
@@ -411,6 +436,7 @@ export default {
         gzip: this.form.gzip,
         force_ssl: this.form.force_ssl,
         hsts: this.form.hsts,
+        max_body_size: maxBody,
       }
 
       this.saving = true

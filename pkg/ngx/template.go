@@ -29,7 +29,7 @@ server {
     include log.conf;
     include acme_challenge.conf;
     set $om_site_id "{{ itoa $site.ID }}";
-    include anubis_locations.conf;
+{{ bodySizeLine $site.MaxBodySize }}    include anubis_locations.conf;
 {{ if $site.ForceSsl }}
     include force_ssl.conf;
 {{ end }}
@@ -89,7 +89,46 @@ var funcMap = template.FuncMap{
 	"buildListeners": buildListeners,
 	"buildDomains":   buildDomains,
 	"buildLocations": buildLocations,
+	"bodySizeLine":   func(in string) string { return bodySizeDirective(in, "    ") },
 	"itoa":           itoa,
+}
+
+// nginxSize 清洗用户填写的请求体大小(client_max_body_size 取值)。
+// 只接受「若干数字 + 可选的单个 k/m/g 后缀」或裸 "0";任何含空格、分号、花括号、
+// 换行或其他字符的输入一律拒绝返回 "",让调用方跳过该行以保持继承上层默认,
+// 从而杜绝把任意内容注入渲染出的 nginx 配置。
+func nginxSize(in string) string {
+	v := strings.TrimSpace(in)
+	if v == "" {
+		return ""
+	}
+	i := 0
+	for i < len(v) && v[i] >= '0' && v[i] <= '9' {
+		i++
+	}
+	if i == 0 {
+		return "" // 必须以数字开头
+	}
+	rest := v[i:]
+	if rest == "" {
+		return v // 纯字节数,如 "1024" 或 "0"(0 表示该处不限)
+	}
+	if len(rest) == 1 {
+		switch rest[0] {
+		case 'k', 'K', 'm', 'M', 'g', 'G':
+			return v
+		}
+	}
+	return ""
+}
+
+// bodySizeDirective 生成一行带缩进的 client_max_body_size 指令;清洗后为空则返回空串(不写)。
+func bodySizeDirective(in, indent string) string {
+	size := nginxSize(in)
+	if size == "" {
+		return ""
+	}
+	return indent + "client_max_body_size  " + size + ";\n"
 }
 
 func buildListeners(input string, ipv6 bool) string {
@@ -133,6 +172,8 @@ func buildLocations(site *db.Site) string {
 		if path != "" && !strings.ContainsAny(path, "{;\n") {
 			sb.WriteString("    location " + path + " {\n")
 			sb.WriteString("        include waf_access.conf;\n")
+			// location 级请求体上限:仅当填写了合法的 body_limit 才覆盖,否则继承 server/http 默认。
+			sb.WriteString(bodySizeDirective(location.Get("body_limit").String(), "        "))
 			if location.Get("type").String() == locationTypeStatic {
 				buildStaticLocation(&sb, site, location)
 			} else {
