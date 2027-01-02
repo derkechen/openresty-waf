@@ -4,7 +4,7 @@
 /_ref_openresty-manager/
 /_ref_uuwaf/
 /_ref_anubis/
-
+/_ref_ui/
 # 上游 openresty-manager 官网/安装素材(原项目说明,不随本仓库发布)
 # 注意: 必须写 /docs/* 而非 /docs/ —— git 不会下探已被整体忽略的目录,
 # 保留 /docs/ 会让紧随其后的 ! 例外完全失效(目录规则须根锚定,见历史缺陷)。
